@@ -364,6 +364,9 @@ std::string Collection::logout_json() {
 std::string Collection::sync_json() {
   return R"({"type":"error","message":"This build does not include AnkiWeb sync"})";
 }
+std::string Collection::sync_media_json() {
+  return R"({"type":"error","message":"This build does not include AnkiWeb media sync"})";
+}
 std::string Collection::full_download_json() {
   return R"({"type":"error","message":"This build does not include AnkiWeb sync"})";
 }

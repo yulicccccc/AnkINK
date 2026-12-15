@@ -196,6 +196,10 @@ std::string Collection::sync_json() {
   return take_json(ankink_anki_sync(impl_->backend_));
 }
 
+std::string Collection::sync_media_json() {
+  return take_json(ankink_anki_sync_media(impl_->backend_));
+}
+
 std::string Collection::full_download_json() {
   return take_json(ankink_anki_full_download(impl_->backend_));
 }

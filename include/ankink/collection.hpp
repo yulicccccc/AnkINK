@@ -34,6 +34,7 @@ public:
                                        const std::string &password);
   [[nodiscard]] std::string logout_json();
   [[nodiscard]] std::string sync_json();
+  [[nodiscard]] std::string sync_media_json();
   [[nodiscard]] std::string full_download_json();
 
 private:

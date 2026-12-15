@@ -405,19 +405,27 @@ impl AnkinkAnkiBackend {
                 download_ok,
             } => ("full", upload_ok, download_ok),
         };
-        let media_synced = required == "none";
-        if media_synced {
-            self.sync_media()?;
-        }
+        let collection_synced = required == "none";
         Ok(json!({
             "type": "sync",
+            "stage": "normal_sync",
             "required": required,
+            "collectionSynced": collection_synced,
             "uploadAllowed": upload_ok,
             "downloadAllowed": download_ok,
             "message": output.server_message,
             "hostNumber": output.host_number,
             "newEndpoint": output.new_endpoint,
-            "mediaSynced": media_synced
+            "mediaSynced": false
+        }))
+    }
+
+    fn sync_media_json(&mut self) -> Result<Value, String> {
+        self.sync_media()?;
+        Ok(json!({
+            "type": "media-sync",
+            "stage": "media_sync",
+            "mediaSynced": true
         }))
     }
 
@@ -463,8 +471,22 @@ impl AnkinkAnkiBackend {
         }
         result?;
         self.pending = None;
-        self.sync_media()?;
-        Ok(json!({"type": "sync", "required": "none", "fullDownload": true, "mediaSynced": true}))
+        Ok(json!({
+            "type": "sync",
+            "stage": "full_download",
+            "required": "none",
+            "collectionSynced": true,
+            "fullDownload": true,
+            "mediaSynced": false
+        }))
+    }
+}
+
+impl Drop for AnkinkAnkiBackend {
+    fn drop(&mut self) {
+        self.pending = None;
+        // Drop collection explicitly before Tokio runtime so SQLite WAL closes deterministically.
+        drop(self.collection.take());
     }
 }
 
@@ -619,6 +641,13 @@ pub extern "C" fn ankink_anki_logout(backend: *mut AnkinkAnkiBackend) -> *mut c_
 #[no_mangle]
 pub extern "C" fn ankink_anki_sync(backend: *mut AnkinkAnkiBackend) -> *mut c_char {
     ffi_json(backend, AnkinkAnkiBackend::sync)
+}
+
+#[no_mangle]
+pub extern "C" fn ankink_anki_sync_media(
+    backend: *mut AnkinkAnkiBackend,
+) -> *mut c_char {
+    ffi_json(backend, AnkinkAnkiBackend::sync_media_json)
 }
 
 #[no_mangle]

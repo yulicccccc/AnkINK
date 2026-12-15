@@ -1,0 +1,105 @@
+name: ALC Ink CI & ARMEL Build
+
+on:
+  push:
+    branches:
+      - main
+      - 'phase1/**'
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend-and-contract-tests:
+    name: Frontend ES5, Contract & Behavioral Tests
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Syntax check frontend and dev simulator
+        run: |
+          node --check assets/app-settings.js
+          node --check tools/dev-simulator/server.js
+
+      - name: Run upstream and ALC Ink contract tests
+        run: |
+          node tests/card_css_test.js assets/app-settings.js
+          node tests/native_night_frontend_test.js assets/app-settings.js ankink
+          node tests/reviewer_contract_test.js \
+            assets/app-settings.js \
+            backend/rust/src/lib.rs \
+            assets/index.html \
+            assets/vendor/katex/katex.min.js \
+            assets/vendor/katex/katex.min.css \
+            assets/vendor/katex/fonts \
+            assets/app.css \
+            scripts/run-kindle.sh \
+            simulator/index.html \
+            simulator/simulator.js \
+            simulator/simulator.css \
+            src/http_server.cpp \
+            src/collection.cpp \
+            src/mesquite_whisper_touch.c
+          node tests/sync_error_handling_test.js assets/app-settings.js
+          if [ -f tests/phase1_behavior_test.js ]; then
+            node tests/phase1_behavior_test.js assets/app-settings.js assets/app.css
+          fi
+
+      - name: Verify Unix LF line endings on Kindle scripts
+        run: |
+          ! grep -rn $'\r' scripts/ tools/kindle-migration/
+
+  build-armel-kindle:
+    name: Build & Validate ARMEL Kindle Package
+    runs-on: ubuntu-24.04
+    needs: frontend-and-contract-tests
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build ARMEL package via upstream Dockerfile.kindle
+        env:
+          KINDLE_ABI: armel
+        run: |
+          bash build_on_docker.sh
+
+      - name: Package ARMEL archive, SHA-256 manifest, and provenance
+        run: |
+          mkdir -p artifacts
+          SHORT_SHA=$(git rev-parse --short=12 HEAD)
+          ARCHIVE="artifacts/ALC-Ink-${SHORT_SHA}-kindle-armel.tar.gz"
+          tar -C dist -czf "$ARCHIVE" ankink extensions documents
+          (cd artifacts && sha256sum "$(basename "$ARCHIVE")" > SHA256SUMS.txt)
+          {
+            echo "Project: ALC Ink"
+            echo "Commit: $(git rev-parse HEAD)"
+            echo "Ref: ${{ github.ref }}"
+            echo "ABI: armel (Kindle PW3 / softfp)"
+            echo "Upstream Baseline: nimamox/AnkINK v0.5.1 (2d1f0f2f5d1df72bd30ab31316a9e238d32b466b)"
+            echo "Build Date (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "Workflow Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          } > artifacts/BUILD_PROVENANCE.txt
+          ls -lh artifacts/
+          cat artifacts/SHA256SUMS.txt
+          cat artifacts/BUILD_PROVENANCE.txt
+
+      - name: Upload ARMEL build artifact (no auto-release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: alc-ink-kindle-armel-${{ github.sha }}
+          path: artifacts/
+          retention-days: 14

@@ -583,7 +583,16 @@
     setBusy("close", true);
     warning("");
     byId("status").innerHTML = "Closing safely...";
-    request("POST", "/api/quit", "", function () { closeInterface(); }, 0);
+    request("POST", "/api/quit", "", function (error, result) {
+      if (error || !result || result.type !== "quitting") {
+        state.closing = false;
+        setBusy("close", false);
+        warning("Could not confirm safe backend shutdown. Do not mount USB yet; tap Close again.", true);
+        updateSyncStatus();
+        return;
+      }
+      closeInterface();
+    }, 0);
   }
   function warning(message, sticky) {
     var el = byId("warning");

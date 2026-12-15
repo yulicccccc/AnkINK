@@ -295,8 +295,23 @@ function createHarness(apiHandler) {
   assert.equal(h.isClosed(), true);
 }
 
-// --- Test 8: Warning banner CSS must be in-flow (no overlap on nav/deck titles) ---
+// --- Test 8: Failed /api/quit does NOT close UI and warns user before USB mount ---
+{
+  const h = createHarness((method, path) => {
+    if (path === '/api/settings') return { body: { type: 'settings', pendingReviews: 1, syncMedia: false } };
+    if (path === '/api/status') return { body: { type: 'status', version: '0.5.1', collectionOpen: true, authenticated: true, pendingReviews: 1 } };
+    if (path === '/api/decks') return { body: { type: 'decks', decks: [] } };
+    if (path === '/api/review-activity') return { body: { type: 'review-activity', days: [], todayCount: 0, streak: 0, total: 0 } };
+    if (method === 'POST' && path === '/api/quit') return { status: 500, body: { type: 'error', message: 'Busy' } };
+    return { body: { type: 'ok' } };
+  });
+  h.getEl('close').onclick();
+  assert.equal(h.isClosed(), false, 'Must NOT close interface when /api/quit fails');
+  assert.match(h.getEl('warning').innerHTML, /Do not mount USB yet.*\(Tap to dismiss\)/);
+}
+
+// --- Test 9: Warning banner CSS must be in-flow (no overlap on nav/deck titles) ---
 assert.match(cssSource, /\.warning\s*\{[^}]*position:\s*relative;/, '.warning must use position: relative');
 assert.doesNotMatch(cssSource, /\.warning\s*\{[^}]*position:\s*fixed;/, '.warning must not use position: fixed');
 
-console.log('Phase 1 behavioral regression tests passed (8/8 scenarios)');
+console.log('Phase 1 behavioral regression tests passed (9/9 scenarios)');

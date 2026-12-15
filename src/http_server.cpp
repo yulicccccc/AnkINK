@@ -20,6 +20,7 @@
 #include <thread>
 #include <sys/select.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
 #include <utility>
@@ -44,7 +45,9 @@ std::string redact_diagnostic_text(const std::string &raw) {
     const char c = raw[i];
     out.push_back((c == '\n' || c == '\r' || c == '\t') ? ' ' : c);
   }
-  const char *sensitive_keys[] = {"hkey=", "password=", "token=", "Authorization:", "Bearer "};
+  const char *sensitive_keys[] = {
+      "hkey=", "host-key=", "password=", "token=", "Authorization:", "Bearer ",
+      "Cookie:", "Set-Cookie:", "http://", "https://"};
   for (const char *key : sensitive_keys) {
     std::size_t pos = out.find(key);
     while (pos != std::string::npos) {
@@ -86,6 +89,15 @@ std::string classify_sync_error(const std::string &detail) {
 void log_sync_event(std::uint64_t op_id, const char *stage, const char *outcome,
                     long long duration_ms, const std::string &category,
                     const std::string &detail) {
+  static std::atomic<bool> log_cap_notified{false};
+  struct stat st{};
+  if (::fstat(STDERR_FILENO, &st) == 0 && S_ISREG(st.st_mode) && st.st_size >= 262144) {
+    if (!log_cap_notified.exchange(true)) {
+      std::cerr << "[sync] log cap (256KB) reached; suppressing further sync log lines until restart\n"
+                << std::flush;
+    }
+    return;
+  }
   const std::time_t now = std::time(nullptr);
   char ts[32] = "unknown";
   std::tm utc{};

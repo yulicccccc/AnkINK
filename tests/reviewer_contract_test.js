@@ -270,7 +270,7 @@ assert.doesNotMatch(startup, /syncNow\(/);
 assert.match(startup, /if \(status\.collectionOpen\)[\s\S]*loadDecks\(false\)/);
 assert.match(startup, /hide\(byId\("decks-view"\)\).*hide\(byId\("sync"\)\)/);
 assert.doesNotMatch(close, /"POST", "\/api\/sync"/);
-assert.match(close, /"\/api\/quit", "", function \(\) \{ closeInterface\(\); \}/);
+assert.match(close, /"\/api\/quit", "", function \(error, result\)[\s\S]*result\.type !== "quitting"[\s\S]*closeInterface\(\)/);
 assert.doesNotMatch(close, /setTimeout\(closeInterface/);
 assert.match(pageButtons, /pageButtonMode === "normal" && action === "forward"/);
 assert.match(pageButtons, /pageButtonMode === "reversed" && action === "backward"/);

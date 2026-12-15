@@ -5,9 +5,9 @@ ANKINK_ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ANKINK_APP_ID=org.ankink.app
 ANKINK_APPREG=/var/local/appreg.db
 ANKINK_PID_FILE=/var/tmp/ankinkd.pid
-ANKINK_LOG="$ANKINK_ROOT/ankinkd.log"
-ANKINK_DATA_DIR=/var/local/ankink
-ANKINK_COLLECTION_DIR="$ANKINK_ROOT/data"
+ANKINK_LOG="${ANKINK_LOG:-$ANKINK_ROOT/ankinkd.log}"
+ANKINK_DATA_DIR="${ANKINK_DATA_DIR:-/var/local/ankink}"
+ANKINK_COLLECTION_DIR="${ANKINK_COLLECTION_DIR:-$ANKINK_ROOT/data}"
 ANKINK_MESQUITE_CURRENT=/var/local/mesquite/ankink-current
 
 # Select the userspace ABI before executing any target code. Both firmware
@@ -98,6 +98,7 @@ if [ -f "$ANKINK_PID_FILE" ]; then
 fi
 rm -f "$ANKINK_PID_FILE"
 for ANKINK_PROC in /proc/[0-9]*; do
+  [ -r "$ANKINK_PROC/cmdline" ] || continue
   ANKINK_PROC_PID=${ANKINK_PROC##*/}
   ANKINK_PROC_CMD=$(tr '\000' ' ' < "$ANKINK_PROC/cmdline" 2>/dev/null || true)
   case "$ANKINK_PROC_CMD" in
@@ -106,7 +107,31 @@ for ANKINK_PROC in /proc/[0-9]*; do
       ;;
   esac
 done
-sleep 1
+
+# Wait deterministically (up to 10s) for any existing ankinkd process to exit cleanly.
+ANKINK_WAIT=0
+ANKINK_STILL_RUNNING=0
+while [ "$ANKINK_WAIT" -lt 10 ]; do
+  ANKINK_STILL_RUNNING=0
+  for ANKINK_PROC in /proc/[0-9]*; do
+    [ -r "$ANKINK_PROC/cmdline" ] || continue
+    ANKINK_PROC_CMD=$(tr '\000' ' ' < "$ANKINK_PROC/cmdline" 2>/dev/null || true)
+    case "$ANKINK_PROC_CMD" in
+      *"/mnt/us/ankink/bin/ankinkd "*|*"/mnt/us/ankink/armel/bin/ankinkd "*|*"/mnt/us/ankink/armhf/bin/ankinkd "*)
+        ANKINK_STILL_RUNNING=1
+        ;;
+    esac
+  done
+  if [ "$ANKINK_STILL_RUNNING" = 0 ]; then
+    break
+  fi
+  sleep 1
+  ANKINK_WAIT=$((ANKINK_WAIT + 1))
+done
+if [ "$ANKINK_STILL_RUNNING" = 1 ]; then
+  echo "AnkINK refused to start: previous ankinkd instance did not exit within 10s" >> "$ANKINK_LOG"
+  exit 1
+fi
 
 mkdir -p "$ANKINK_DATA_DIR"
 chmod 700 "$ANKINK_DATA_DIR"
@@ -129,29 +154,59 @@ if ! kill -0 "$ANKINK_DAEMON_PID" 2>/dev/null; then
 fi
 
 # A content-specific file URL prevents Mesquite/WebKit's process-global cache
-# from serving assets from an older installation.
+# from serving assets from an older installation. Reuse the cached directory
+# when unchanged and verify /var/local free headroom before staging new assets.
 ANKINK_ASSET_ID=$(cksum "$ANKINK_ROOT/share/ankink/index.html" \
   "$ANKINK_ROOT/share/ankink/app.css" "$ANKINK_ROOT/share/ankink/app-settings.js" | \
   cksum | awk '{print $1}')
 ANKINK_MESQUITE_DIR="/var/local/mesquite/ankink-$ANKINK_ASSET_ID"
-ANKINK_STAGE="$ANKINK_MESQUITE_DIR.new"
-rm -rf "$ANKINK_STAGE"
-mkdir -p "$ANKINK_STAGE"
-cp -R "$ANKINK_ROOT/share/ankink/." "$ANKINK_STAGE/"
-rm -rf "$ANKINK_MESQUITE_DIR"
-mv "$ANKINK_STAGE" "$ANKINK_MESQUITE_DIR"
-if [ -f "$ANKINK_MESQUITE_CURRENT" ]; then
-  read -r ANKINK_OLD_MESQUITE < "$ANKINK_MESQUITE_CURRENT" || ANKINK_OLD_MESQUITE=
-  case "$ANKINK_OLD_MESQUITE" in
-    /var/local/mesquite/ankink-[0-9]*)
-      if [ "$ANKINK_OLD_MESQUITE" != "$ANKINK_MESQUITE_DIR" ]; then
-        rm -rf "$ANKINK_OLD_MESQUITE"
-      fi
-      ;;
-  esac
+ANKINK_CACHE_VALID=0
+if [ -f "$ANKINK_MESQUITE_CURRENT" ] &&
+   [ "$(cat "$ANKINK_MESQUITE_CURRENT" 2>/dev/null || true)" = "$ANKINK_MESQUITE_DIR" ] &&
+   [ -f "$ANKINK_MESQUITE_DIR/index.html" ] &&
+   [ -f "$ANKINK_MESQUITE_DIR/app-settings.js" ] &&
+   [ -f "$ANKINK_MESQUITE_DIR/app.css" ]; then
+  ANKINK_CACHE_VALID=1
 fi
-echo "$ANKINK_MESQUITE_DIR" > "$ANKINK_MESQUITE_CURRENT"
-rm -rf /var/local/mesquite/ankink
+if [ "$ANKINK_CACHE_VALID" != 1 ]; then
+  ANKINK_ASSET_KB=$(du -sk "$ANKINK_ROOT/share/ankink" 2>/dev/null | awk '{print $1}')
+  ANKINK_AVAIL_KB=$(df -k /var/local 2>/dev/null | awk 'NR==2 {print $4}')
+  ANKINK_REQUIRED_KB=$(( ${ANKINK_ASSET_KB:-2048} + 10240 ))
+  if [ -n "$ANKINK_AVAIL_KB" ] && [ "$ANKINK_AVAIL_KB" -lt "$ANKINK_REQUIRED_KB" ]; then
+    echo "AnkINK refused to stage Mesquite assets: /var/local has ${ANKINK_AVAIL_KB}KB free (need ${ANKINK_REQUIRED_KB}KB)" >> "$ANKINK_LOG"
+    exit 1
+  fi
+  ANKINK_STAGE="$ANKINK_MESQUITE_DIR.new"
+  rm -rf "$ANKINK_STAGE"
+  if ! mkdir -p "$ANKINK_STAGE" || ! cp -R "$ANKINK_ROOT/share/ankink/." "$ANKINK_STAGE/"; then
+    echo "AnkINK failed to stage Mesquite assets into $ANKINK_STAGE" >> "$ANKINK_LOG"
+    rm -rf "$ANKINK_STAGE"
+    exit 1
+  fi
+  if [ ! -f "$ANKINK_STAGE/index.html" ] || [ ! -f "$ANKINK_STAGE/app-settings.js" ]; then
+    echo "AnkINK staged Mesquite assets incomplete" >> "$ANKINK_LOG"
+    rm -rf "$ANKINK_STAGE"
+    exit 1
+  fi
+  rm -rf "$ANKINK_MESQUITE_DIR"
+  if ! mv "$ANKINK_STAGE" "$ANKINK_MESQUITE_DIR"; then
+    echo "AnkINK failed to activate staged Mesquite assets" >> "$ANKINK_LOG"
+    rm -rf "$ANKINK_STAGE"
+    exit 1
+  fi
+  if [ -f "$ANKINK_MESQUITE_CURRENT" ]; then
+    read -r ANKINK_OLD_MESQUITE < "$ANKINK_MESQUITE_CURRENT" || ANKINK_OLD_MESQUITE=
+    case "$ANKINK_OLD_MESQUITE" in
+      /var/local/mesquite/ankink-[0-9]*)
+        if [ "$ANKINK_OLD_MESQUITE" != "$ANKINK_MESQUITE_DIR" ]; then
+          rm -rf "$ANKINK_OLD_MESQUITE"
+        fi
+        ;;
+    esac
+  fi
+  echo "$ANKINK_MESQUITE_DIR" > "$ANKINK_MESQUITE_CURRENT"
+  rm -rf /var/local/mesquite/ankink
+fi
 
 ANKINK_MESQUITE_COMMAND="/usr/bin/mesquite -l $ANKINK_APP_ID -c file://$ANKINK_MESQUITE_DIR/"
 if [ "$ANKINK_USE_WHISPER_TOUCH" = 1 ]; then

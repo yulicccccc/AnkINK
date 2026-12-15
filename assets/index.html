@@ -62,6 +62,12 @@
         <label class="setting-choice compact"><input type="radio" name="full-refresh" value="every-five"> Every 5 cards</label>
       </div>
       <div class="settings-section">
+        <h3>Media sync</h3>
+        <label class="setting-choice compact"><input type="radio" name="sync-media" value="0"> Off (cards &amp; reviews only)</label>
+        <label class="setting-choice compact"><input type="radio" name="sync-media" value="1"> Sync media after collection sync</label>
+        <div class="settings-signout"><button id="sync-media-now" type="button">Sync media now</button></div>
+      </div>
+      <div class="settings-section">
         <label class="setting-select" for="card-font"><strong>Card font</strong>
           <select id="card-font">
             <option value="Amazon Ember">Amazon Ember</option>

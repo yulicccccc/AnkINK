@@ -10,6 +10,11 @@
   var settingWrites = [], settingWriteInFlight = false, settingsDrainedCallback = null;
   var pendingReviews = 0;
   var syncError = "";
+  var collectionSyncState = "idle";
+  var mediaSyncState = "disabled";
+  var mediaSyncError = "";
+  var syncMediaEnabled = false;
+  var mediaSyncInFlight = false;
   var aboutLogoTimer = null, aboutLogoReady = false, aboutLogoPending = false;
   var mathNodes = [], mathRepairTimer = null;
   var showAnswerControlTimer = null;
@@ -535,9 +540,20 @@
       byId("status").innerHTML = "&#9888; Sync failed";
       return;
     }
-    byId("status").innerHTML = pendingReviews > 0
-      ? "&#9679; " + pendingReviews + " review" + (pendingReviews === 1 ? "" : "s") + " not synced"
-      : "&#10003; Synced";
+    if (pendingReviews > 0) {
+      byId("status").innerHTML = "&#9679; " + pendingReviews + " review" + (pendingReviews === 1 ? "" : "s") + " not synced";
+      return;
+    }
+    if (collectionSyncState === "synced" &&
+        (mediaSyncState === "failed" || mediaSyncState === "insufficient_storage")) {
+      byId("status").innerHTML = "&#10003; Cards synced &middot; &#9888; Media failed";
+      return;
+    }
+    if (collectionSyncState === "synced") {
+      byId("status").innerHTML = "&#10003; Synced";
+      return;
+    }
+    byId("status").innerHTML = "Offline ready";
   }
   function storePendingReviews(value) {
     pendingReviews = Math.max(0, value);
@@ -558,28 +574,16 @@
       afterSettingsSaved(closeApplication);
       return;
     }
-    if (state.cardLoading || state.answerInFlight || state.undoInFlight || state.cardActionInFlight || state.syncInFlight) {
+    if (state.cardLoading || state.answerInFlight || state.undoInFlight || state.cardActionInFlight || state.syncInFlight || mediaSyncInFlight) {
       warning("Please wait for the current operation to finish.");
       return;
     }
     state.closing = true;
     state.operationEpoch += 1;
-    state.syncInFlight = true;
     setBusy("close", true);
     warning("");
-    byId("status").innerHTML = "Synchronizing with AnkiWeb...";
-    request("POST", "/api/sync", "", function (error, result) {
-      if (!error && result && result.type !== "error" && result.required === "none" &&
-          result.statePersisted !== false)
-        storePendingFromResult(result, 0);
-      if (result && result.statePersisted === false) {
-        state.closing = false; state.syncInFlight = false;
-        setBusy("close", false);
-        warning("Sync succeeded, but AnkINK could not save its local state.");
-        return;
-      }
-      request("POST", "/api/quit", "", function () { closeInterface(); }, 0);
-    }, 0);
+    byId("status").innerHTML = "Closing safely...";
+    request("POST", "/api/quit", "", function () { closeInterface(); }, 0);
   }
   function warning(message, sticky) {
     var el = byId("warning");
@@ -1156,6 +1160,8 @@
       fullRefreshMode = "manual";
     reviewsSinceFullRefresh = Math.max(0,
       parseInt(settings.reviewsSinceFullRefresh || "0", 10) || 0);
+    syncMediaEnabled = settings.syncMedia === true || settings.syncMedia === "1";
+    mediaSyncState = syncMediaEnabled ? "idle" : "disabled";
     try { parsed = JSON.parse(settings.collapsedDecks || "{}"); }
     catch (ignored) { parsed = {}; }
     collapsedDecks = parsed && typeof parsed === "object" ? parsed : {};
@@ -1172,44 +1178,43 @@
       startApplication();
     }, 12);
   }
-  // A normal launch always gets one chance to synchronize before any deck is
-  // interactive.  Reviewing remains offline-first after that; the only other
-  // automatic synchronization is the existing close path.
+  // Offline-first startup: load a valid local collection immediately without
+  // blocking on network synchronization or authentication.
   function startApplication() {
     setBusy("startup", true);
     hide(byId("decks-view")); hide(byId("review-view")); hide(byId("sync"));
     byId("status").innerHTML = "Connecting to AnkINK engine...";
     request("GET", "/api/status", null, function (error, status) {
       setBusy("startup", false);
-      if (error) { warning(error); byId("status").innerHTML = "Engine unavailable"; return; }
+      if (error) { warning(error, true); byId("status").innerHTML = "Engine unavailable"; return; }
       updateAboutVersion(status);
+      if (status.collectionOpen) {
+        loadDecks(false);
+        return;
+      }
       if (!status.authenticated) {
         byId("status").innerHTML = "Sign in to AnkiWeb"; showLogin(); return;
       }
-      syncNow(function (ok) {
-        // A full-sync or sign-in prompt owns the screen; otherwise make the
-        // locally available collection usable even if startup sync failed.
-        if (byId("full-sync-panel").className.indexOf("hidden") >= 0 &&
-            byId("auth-panel").className.indexOf("hidden") >= 0)
-          loadDecks(!ok);
-      });
+      warning(status.error || "Local collection is unavailable. Tap Sync to download or check storage.", true);
+      byId("status").innerHTML = "Collection unavailable";
+      show(byId("sync"));
     }, 12);
   }
   function loadDecks(preserveWarning) {
     setBusy("decks", true);
     if (!preserveWarning) {
-      warning(""); byId("status").innerHTML = "Connecting to AnkINK engine...";
+      warning(""); byId("status").innerHTML = "Loading local decks...";
     }
     request("GET", "/api/status", null, function (error, status) {
-      if (error) { setBusy("decks", false); warning(error); byId("status").innerHTML = "Engine unavailable"; return; }
-      if (!status.authenticated) {
+      if (error) { setBusy("decks", false); warning(error, true); byId("status").innerHTML = "Engine unavailable"; return; }
+      if (!status.collectionOpen && !status.authenticated) {
         setBusy("decks", false); byId("status").innerHTML = "Sign in to AnkiWeb"; showLogin(); return;
       }
       if (typeof status.pendingReviews === "number")
         storePendingReviews(status.pendingReviews);
       loadReviewActivity();
       hide(byId("auth-panel")); hide(byId("review-view")); show(byId("decks-view"));
-      show(byId("sync"));
+      if (status.authenticated) show(byId("sync")); else hide(byId("sync"));
       updateSyncStatus();
       request("GET", "/api/decks", null, function (deckError, message) {
         var list = byId("decks"), tree, i;
@@ -1322,26 +1327,54 @@
     show(byId("auth-panel")); hide(byId("full-sync-panel"));
     byId("ankiweb-password").value = ""; window.scrollTo(0, 0); scheduleScrollButtonUpdate();
   }
+  function syncMediaNow(done) {
+    if (mediaSyncInFlight || state.syncInFlight) { if (done) done(false); return; }
+    mediaSyncInFlight = true;
+    mediaSyncState = "syncing";
+    mediaSyncError = "";
+    setBusy("media-sync", true);
+    byId("status").innerHTML = "Synchronizing media...";
+    request("POST", "/api/sync/media", "", function (error, result) {
+      mediaSyncInFlight = false;
+      setBusy("media-sync", false);
+      if (error || !result || result.type === "error") {
+        var message = error || (result && result.message) || "Media sync failed.";
+        mediaSyncError = message;
+        mediaSyncState = (result && result.category === "storage") ? "insufficient_storage" : "failed";
+        warning("Media sync failed (cards are unaffected): " + message, true);
+        updateSyncStatus();
+        if (done) done(false);
+        return;
+      }
+      mediaSyncState = "synced";
+      mediaSyncError = "";
+      updateSyncStatus();
+      if (done) done(true);
+    }, 0);
+  }
   function syncNow(done) {
-    if (state.syncInFlight) { if (done) done(false); return; }
+    if (state.syncInFlight || mediaSyncInFlight) { if (done) done(false); return; }
     if (state.deck || state.cardLoading || state.answerInFlight || state.undoInFlight || state.cardActionInFlight) {
       warning("Return to Decks before synchronizing.");
       if (done) done(false);
       return;
     }
     state.syncInFlight = true;
+    collectionSyncState = "syncing";
     setBusy("sync", true);
     state.operationEpoch += 1;
     syncError = "";
-    warning(""); byId("status").innerHTML = "Synchronizing with AnkiWeb...";
+    warning(""); byId("status").innerHTML = "Synchronizing collection...";
     request("POST", "/api/sync", "", function (error, result) {
       if (error || !result || result.type === "error") {
         var message = error || (result && result.message) || "Sync failed.";
         state.syncInFlight = false;
+        collectionSyncState = "failed";
         setBusy("sync", false);
         syncError = message;
         if (message.indexOf("Sign in") >= 0) {
           syncError = "";
+          collectionSyncState = "idle";
           byId("status").innerHTML = "Sign in to AnkiWeb";
           showLogin();
         } else {
@@ -1354,24 +1387,37 @@
       }
       if (result.required === "full") {
         state.syncInFlight = false;
+        collectionSyncState = "full_download_required";
         setBusy("sync", false);
         byId("status").innerHTML = "Full sync required";
         if (result.downloadAllowed && !result.uploadAllowed) {
           downloadFromAnkiWeb(done); return;
         }
         if (result.downloadAllowed) show(byId("full-sync-panel"));
-        else warning("AnkiWeb requires a full sync, but download is not currently allowed.");
+        else warning("AnkiWeb requires a full sync, but download is not currently allowed.", true);
         window.scrollTo(0, 0); if (done) done(false); return;
       }
       if (result.statePersisted === false) {
-        state.syncInFlight = false; setBusy("sync", false); storePendingFromResult(result, pendingReviews);
-        warning("Sync succeeded, but AnkINK could not save its local state.");
+        state.syncInFlight = false;
+        collectionSyncState = "failed";
+        syncError = "Collection synced, but AnkINK could not save its local state.";
+        setBusy("sync", false); storePendingFromResult(result, pendingReviews);
+        warning(syncError, true);
+        updateSyncStatus();
         if (done) done(false); return;
       }
       state.syncInFlight = false;
+      collectionSyncState = "synced";
+      syncError = "";
       setBusy("sync", false);
       storePendingFromResult(result, 0);
       if (result.message) warning(result.message);
+      if (syncMediaEnabled) {
+        syncMediaNow(function () {
+          if (done) done(true); else loadDecks(Boolean(mediaSyncError));
+        });
+        return;
+      }
       if (done) done(true); else loadDecks();
     }, 0);
   }
@@ -1739,6 +1785,7 @@
   byId("settings").onclick = function () {
     selectedRadio("page-buttons", pageButtonMode);
     selectedRadio("full-refresh", fullRefreshMode);
+    selectedRadio("sync-media", syncMediaEnabled ? "1" : "0");
     byId("card-font").value = cardFont;
     hideSettingsTooltip(); hideCardActionsMenu();
     show(byId("settings-dialog"));
@@ -1787,6 +1834,7 @@
   (function () {
     var pageButtons = document.getElementsByName("page-buttons");
     var fullRefreshButtons = document.getElementsByName("full-refresh");
+    var syncMediaButtons = document.getElementsByName("sync-media");
     var i;
     for (i = 0; i < pageButtons.length; ++i) pageButtons[i].onclick = function () {
       pageButtonMode = this.value;
@@ -1797,6 +1845,18 @@
       saveSetting("fullRefreshMode", fullRefreshMode);
       saveFullRefreshProgress(0);
     };
+    for (i = 0; i < syncMediaButtons.length; ++i) syncMediaButtons[i].onclick = function () {
+      syncMediaEnabled = this.value === "1";
+      mediaSyncState = syncMediaEnabled ? "idle" : "disabled";
+      saveSetting("syncMedia", this.value);
+      updateSyncStatus();
+    };
+    if (byId("sync-media-now")) {
+      byId("sync-media-now").onclick = function () {
+        hideSettingsTooltip(); hide(byId("settings-dialog"));
+        syncMediaNow();
+      };
+    }
   }());
   byId("account-cancel").onclick = function () { hide(byId("account-dialog")); };
   byId("account-logout").onclick = function () {

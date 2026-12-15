@@ -20,7 +20,8 @@ void usage(const char *program) {
 int main(int argc, char **argv) {
   try {
     ankink::ServerOptions options;
-    options.update_checks_enabled = true;
+    // Isolate ALC Ink from upstream stock AnkINK auto-update checks.
+    options.update_checks_enabled = false;
     for (int i = 1; i < argc; ++i) {
       const std::string argument = argv[i];
       if (argument == "--help" || argument == "-h") { usage(argv[0]); return 0; }

@@ -88,6 +88,7 @@ AppState::AppState(std::string data_directory)
                  {"rotationMode", "auto"},
                  {"fullRefreshMode", "manual"},
                  {"reviewsSinceFullRefresh", "0"},
+                 {"syncMedia", "0"},
                  {"collapsedDecks", "{}"}}) {
   load();
 }
@@ -109,6 +110,7 @@ bool AppState::valid_setting(const std::string &key,
   if (key == "fullRefreshMode")
     return one_of(value, {"manual", "every-card", "every-five"});
   if (key == "reviewsSinceFullRefresh") return unsigned_number(value, 5);
+  if (key == "syncMedia") return value == "0" || value == "1";
   if (key == "collapsedDecks")
     return value.size() <= 65536 && value.size() >= 2 &&
            value.front() == '{' && value.back() == '}';
@@ -164,6 +166,7 @@ std::string AppState::settings_json() const {
          << R"(,"rotationMode":)" << json_string(settings_.at("rotationMode"))
          << R"(,"fullRefreshMode":)" << json_string(settings_.at("fullRefreshMode"))
          << R"(,"reviewsSinceFullRefresh":)" << settings_.at("reviewsSinceFullRefresh")
+         << R"(,"syncMedia":)" << (settings_.at("syncMedia") == "1" ? "true" : "false")
          << R"(,"collapsedDecks":)" << json_string(settings_.at("collapsedDecks")) << '}';
   return output.str();
 }

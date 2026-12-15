@@ -3,11 +3,14 @@
 
 #include <arpa/inet.h>
 #include <algorithm>
+#include <atomic>
+#include <cctype>
 #include <chrono>
 #include <cerrno>
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <fstream>
 #include <fcntl.h>
 #include <iostream>
@@ -17,13 +20,105 @@
 #include <thread>
 #include <sys/select.h>
 #include <sys/socket.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 #include <utility>
 namespace ankink {
 namespace {
 volatile std::sig_atomic_t stop_requested = 0;
 volatile std::sig_atomic_t stop_wake_fd = -1;
+std::atomic<std::uint64_t> sync_operation_seq{0};
 struct Request { std::string method, target, body; };
+
+std::string parent_directory(const std::string &path) {
+  const auto slash = path.rfind('/');
+  if (slash == std::string::npos) return ".";
+  if (slash == 0) return "/";
+  return path.substr(0, slash);
+}
+
+std::string redact_diagnostic_text(const std::string &raw) {
+  std::string out;
+  out.reserve(std::min<std::size_t>(raw.size(), 240));
+  for (std::size_t i = 0; i < raw.size() && out.size() < 240; ++i) {
+    const char c = raw[i];
+    out.push_back((c == '\n' || c == '\r' || c == '\t') ? ' ' : c);
+  }
+  const char *sensitive_keys[] = {"hkey=", "password=", "token=", "Authorization:", "Bearer "};
+  for (const char *key : sensitive_keys) {
+    std::size_t pos = out.find(key);
+    while (pos != std::string::npos) {
+      std::size_t start = pos + std::strlen(key);
+      std::size_t end = start;
+      while (end < out.size() && out[end] != ' ' && out[end] != '&' &&
+             out[end] != '"' && out[end] != ',' && out[end] != '}') {
+        ++end;
+      }
+      out.replace(start, end - start, "[REDACTED]");
+      pos = out.find(key, start + 10);
+    }
+  }
+  return out;
+}
+
+std::string classify_sync_error(const std::string &detail) {
+  std::string lower = detail;
+  std::transform(lower.begin(), lower.end(), lower.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  if (lower.find("sign in") != std::string::npos || lower.find("auth") != std::string::npos ||
+      lower.find("401") != std::string::npos || lower.find("403") != std::string::npos)
+    return "auth";
+  if (lower.find("no space") != std::string::npos || lower.find("enospc") != std::string::npos ||
+      lower.find("insufficient storage") != std::string::npos || lower.find("disk full") != std::string::npos)
+    return "storage";
+  if (lower.find("timed out") != std::string::npos || lower.find("timeout") != std::string::npos)
+    return "timeout";
+  if (lower.find("dns") != std::string::npos || lower.find("connect") != std::string::npos ||
+      lower.find("network") != std::string::npos || lower.find("tls") != std::string::npos ||
+      lower.find("ssl") != std::string::npos || lower.find("certificate") != std::string::npos)
+    return "network";
+  if (lower.find("sqlite") != std::string::npos || lower.find("database") != std::string::npos ||
+      lower.find("locked") != std::string::npos || lower.find("corrupt") != std::string::npos)
+    return "database";
+  return "unknown";
+}
+
+void log_sync_event(std::uint64_t op_id, const char *stage, const char *outcome,
+                    long long duration_ms, const std::string &category,
+                    const std::string &detail) {
+  const std::time_t now = std::time(nullptr);
+  char ts[32] = "unknown";
+  std::tm utc{};
+  if (gmtime_r(&now, &utc) != nullptr)
+    std::strftime(ts, sizeof(ts), "%Y-%m-%dT%H:%M:%SZ", &utc);
+  std::cerr << "[sync] ts=" << ts << " op=" << op_id << " stage=" << stage
+            << " outcome=" << outcome << " duration_ms=" << duration_ms
+            << " category=" << category;
+  if (!detail.empty())
+    std::cerr << " detail=\"" << redact_diagnostic_text(detail) << '"';
+  std::cerr << '\n' << std::flush;
+}
+
+bool check_storage_preflight(const std::string &path, std::uint64_t min_free_mb,
+                             const char *label, std::string &error) {
+  struct statvfs stats{};
+  if (::statvfs(path.c_str(), &stats) != 0) {
+    error = std::string("Storage preflight failed for ") + label + " (" +
+            std::strerror(errno) + ")";
+    return false;
+  }
+  const std::uint64_t avail_bytes =
+      static_cast<std::uint64_t>(stats.f_bavail) * static_cast<std::uint64_t>(stats.f_frsize);
+  const std::uint64_t min_bytes = min_free_mb * 1024ULL * 1024ULL;
+  if (avail_bytes < min_bytes) {
+    const std::uint64_t avail_mb = avail_bytes / (1024ULL * 1024ULL);
+    error = std::string("Insufficient storage on ") + label + ": " +
+            std::to_string(avail_mb) + " MB free (requires at least " +
+            std::to_string(min_free_mb) + " MB)";
+    return false;
+  }
+  return true;
+}
 
 std::string trim(const std::string &value) {
   const auto first = value.find_first_not_of(" \t\r\n");
@@ -434,20 +529,96 @@ void HttpServer::handle_client(int client) noexcept {
       const std::string body = collection_call([this] { return collection_.logout_json(); });
       respond(client, 200, "OK", "application/json; charset=utf-8", body);
     } else if (request.method == "POST" && request.target == "/api/sync") {
-      const std::string body = collection_call([this] {
+      const std::uint64_t op_id = ++sync_operation_seq;
+      const auto started = std::chrono::steady_clock::now();
+      const std::string body = collection_call([this, op_id, started] {
+        std::string preflight_error;
+        if (!options_.simulator &&
+            (!check_storage_preflight(options_.data_dir, 10, "system data partition", preflight_error) ||
+             !check_storage_preflight(parent_directory(options_.collection_path), 50,
+                                      "collection storage", preflight_error))) {
+          const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+              std::chrono::steady_clock::now() - started).count();
+          log_sync_event(op_id, "preflight", "error", ms, "storage", preflight_error);
+          return with_app_state(
+              std::string(R"({"type":"error","stage":"preflight","category":"storage","message":)") +
+                  json_string(preflight_error) + "}",
+              app_state_.pending_reviews(), true);
+        }
         std::string result = collection_.sync_json();
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - started).count();
+        const bool is_error = json_type(result, "error");
         const bool completed = json_type(result, "sync") &&
           result.find(R"("required":"none")") != std::string::npos;
         const bool persisted = !completed || app_state_.record_sync();
+        if (is_error) {
+          log_sync_event(op_id, "normal_sync", "error", ms, classify_sync_error(result), result);
+        } else if (!persisted) {
+          log_sync_event(op_id, "state_persist", "error", ms, "storage",
+                         "Collection synced but failed to persist state.conf");
+        } else {
+          log_sync_event(op_id, "normal_sync", completed ? "ok" : "action_required",
+                         ms, "none", "");
+        }
         return with_app_state(std::move(result), app_state_.pending_reviews(),
                               persisted);
       });
       respond(client, 200, "OK", "application/json; charset=utf-8", body);
+    } else if (request.method == "POST" && request.target == "/api/sync/media") {
+      const std::uint64_t op_id = ++sync_operation_seq;
+      const auto started = std::chrono::steady_clock::now();
+      const std::string body = collection_call([this, op_id, started] {
+        std::string preflight_error;
+        if (!options_.simulator &&
+            (!check_storage_preflight(options_.data_dir, 10, "system data partition", preflight_error) ||
+             !check_storage_preflight(parent_directory(options_.collection_path), 150,
+                                      "media storage", preflight_error))) {
+          const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+              std::chrono::steady_clock::now() - started).count();
+          log_sync_event(op_id, "preflight", "error", ms, "storage", preflight_error);
+          return std::string(R"({"type":"error","stage":"preflight","category":"storage","message":)") +
+                 json_string(preflight_error) + "}";
+        }
+        std::string result = collection_.sync_media_json();
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - started).count();
+        if (json_type(result, "error")) {
+          log_sync_event(op_id, "media_sync", "error", ms, classify_sync_error(result), result);
+        } else {
+          log_sync_event(op_id, "media_sync", "ok", ms, "none", "");
+        }
+        return result;
+      });
+      respond(client, 200, "OK", "application/json; charset=utf-8", body);
     } else if (request.method == "POST" && request.target == "/api/sync/full-download") {
-      const std::string body = collection_call([this] {
+      const std::uint64_t op_id = ++sync_operation_seq;
+      const auto started = std::chrono::steady_clock::now();
+      const std::string body = collection_call([this, op_id, started] {
+        std::string preflight_error;
+        if (!options_.simulator &&
+            (!check_storage_preflight(options_.data_dir, 10, "system data partition", preflight_error) ||
+             !check_storage_preflight(parent_directory(options_.collection_path), 150,
+                                      "collection storage", preflight_error))) {
+          const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+              std::chrono::steady_clock::now() - started).count();
+          log_sync_event(op_id, "preflight", "error", ms, "storage", preflight_error);
+          return with_app_state(
+              std::string(R"({"type":"error","stage":"preflight","category":"storage","message":)") +
+                  json_string(preflight_error) + "}",
+              app_state_.pending_reviews(), true);
+        }
         std::string result = collection_.full_download_json();
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - started).count();
+        const bool is_error = json_type(result, "error");
         const bool completed = json_type(result, "sync");
         const bool persisted = !completed || app_state_.record_sync();
+        if (is_error) {
+          log_sync_event(op_id, "full_download", "error", ms, classify_sync_error(result), result);
+        } else {
+          log_sync_event(op_id, "full_download", persisted ? "ok" : "persist_error", ms, "none", "");
+        }
         return with_app_state(std::move(result), app_state_.pending_reviews(),
                               persisted);
       });

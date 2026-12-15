@@ -1,7 +1,10 @@
 (function () {
   "use strict";
 
-  var fontSizePx = 34;
+  var fontSizePx = 28;
+  var lineHeightVal = "1.65";
+  var marginPx = 60;
+  var fontFamilyVal = '"Bookerly", Georgia, "Noto Serif CJK SC", "Songti SC", "SimSun", serif';
 
   function byId(id) { return document.getElementById(id); }
   function show(el) { if (el) el.className = el.className.replace(/\bhidden\b/g, "").trim(); }
@@ -76,18 +79,64 @@
     byId("review-deck-name").innerHTML = "ALC :: Core Engineering";
   };
 
-  // Typography scale controls
-  function applyFont() {
-    byId("card-article").style.fontSize = fontSizePx + "px";
+  // Kindle-style Aa Reading Settings Popover (UX-001, UX-003, UX-005)
+  function applyTypography() {
+    var articles = document.getElementsByClassName("card-article");
+    var mains = document.getElementsByClassName("review-main");
+    var j;
+    for (j = 0; j < articles.length; j += 1) {
+      articles[j].style.fontSize = fontSizePx + "px";
+      articles[j].style.lineHeight = lineHeightVal;
+      articles[j].style.fontFamily = fontFamilyVal;
+    }
+    for (j = 0; j < mains.length; j += 1) {
+      mains[j].style.paddingLeft = marginPx + "px";
+      mains[j].style.paddingRight = marginPx + "px";
+    }
+    if (byId("font-size-val")) byId("font-size-val").innerHTML = fontSizePx + " px";
+  }
+
+  function setGroupActive(attrName, value) {
+    var btns = document.getElementsByClassName("aa-opt"), j;
+    for (j = 0; j < btns.length; j += 1) {
+      if (btns[j].getAttribute(attrName) !== null) {
+        btns[j].className = btns[j].getAttribute(attrName) === value ? "aa-opt active" : "aa-opt";
+      }
+    }
+  }
+
+  if (byId("btn-aa-review")) {
+    byId("btn-aa-review").onclick = function () {
+      var pop = byId("aa-popover");
+      if (pop.className.indexOf("hidden") >= 0) show(pop); else hide(pop);
+    };
   }
   byId("btn-font-inc").onclick = function () {
-    fontSizePx = Math.min(44, fontSizePx + 3);
-    applyFont();
+    fontSizePx = Math.min(38, fontSizePx + 2);
+    applyTypography();
   };
   byId("btn-font-dec").onclick = function () {
-    fontSizePx = Math.max(24, fontSizePx - 3);
-    applyFont();
+    fontSizePx = Math.max(20, fontSizePx - 2);
+    applyTypography();
   };
+  var aaOpts = document.getElementsByClassName("aa-opt");
+  for (i = 0; i < aaOpts.length; i += 1) {
+    aaOpts[i].onclick = function () {
+      var f = this.getAttribute("data-font");
+      var lh = this.getAttribute("data-lh");
+      var m = this.getAttribute("data-margin");
+      if (f) {
+        if (f === "serif") fontFamilyVal = '"Bookerly", Georgia, "Noto Serif CJK SC", "Songti SC", serif';
+        else if (f === "sans") fontFamilyVal = '"Amazon Ember", Arial, "PingFang SC", "Microsoft YaHei", sans-serif';
+        else fontFamilyVal = 'inherit';
+        setGroupActive("data-font", f);
+      }
+      if (lh) { lineHeightVal = lh; setGroupActive("data-lh", lh); }
+      if (m) { marginPx = parseInt(m, 10) || 60; setGroupActive("data-margin", m); }
+      applyTypography();
+    };
+  }
+  applyTypography();
 
   // URL hash support for automated screenshot capture (#home, #review, #audio, #answer)
   var hash = (window.location.hash || "").replace("#", "");

@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>ALC Ink — Phase 2 PW3 UX Prototype (1072×1448)</title>
+  <link rel="stylesheet" href="prototype.css">
+</head>
+<body>
+  <div id="pw3-canvas" class="pw3-canvas">
+    <!-- Prototype switcher bar (simulator-only, hidden in real Kindle build) -->
+    <div id="proto-bar" class="proto-bar">
+      <span class="proto-label">PHASE 2 UX PROTOTYPE · PW3 1072×1448 (SYNTHETIC)</span>
+      <div class="proto-tabs">
+        <button id="tab-home" type="button" class="proto-tab active">1. Home</button>
+        <button id="tab-review" type="button" class="proto-tab">2. Card Review (ALC Hints)</button>
+        <button id="tab-audio" type="button" class="proto-tab">2b. Audio Card Skip</button>
+        <button id="tab-answer" type="button" class="proto-tab">3. Answer &amp; Rating</button>
+      </div>
+    </div>
+
+    <!-- SCREEN 1: HOME (One-Tap Learning) -->
+    <section id="screen-home" class="screen">
+      <header class="top-bar">
+        <div class="brand-block">
+          <span class="brand-name">ALC Ink</span>
+          <span class="status-pill">Offline ready · 3 saved locally</span>
+        </div>
+        <div class="top-actions">
+          <button type="button" class="icon-btn" title="Sync">⇄ Sync</button>
+          <button type="button" class="icon-btn" title="Settings">⚙</button>
+          <button type="button" class="icon-btn" title="Close">✕</button>
+        </div>
+      </header>
+
+      <main class="home-main">
+        <div class="hero-card">
+          <div class="hero-eyebrow">TODAY'S FOCUS</div>
+          <div class="hero-count">24 <span class="hero-unit">cards due</span></div>
+          <div class="hero-breakdown">
+            <span class="pill-stat"><strong>6</strong> New</span>
+            <span class="pill-stat"><strong>3</strong> Learning</span>
+            <span class="pill-stat"><strong>15</strong> Review</span>
+          </div>
+          <button id="btn-start-review" type="button" class="primary-cta">Start Review</button>
+        </div>
+
+        <div class="section-heading">
+          <span>DECKS</span>
+          <span class="section-meta">Streak: 14 days · Today: 17</span>
+        </div>
+
+        <div class="deck-list">
+          <div class="deck-row" data-open="review">
+            <div class="deck-info">
+              <div class="deck-title">ALC :: Core Engineering &amp; Systems</div>
+              <div class="deck-sub">4 new · 2 learning · 8 review</div>
+            </div>
+            <div class="deck-due">14</div>
+          </div>
+          <div class="deck-row" data-open="review">
+            <div class="deck-info">
+              <div class="deck-title">ALC :: Active English Vocabulary</div>
+              <div class="deck-sub">2 new · 1 learning · 4 review</div>
+            </div>
+            <div class="deck-due">7</div>
+          </div>
+          <div class="deck-row" data-open="audio">
+            <div class="deck-info">
+              <div class="deck-title">ALC :: Listening &amp; Pronunciation (Audio)</div>
+              <div class="deck-sub">0 new · 0 learning · 3 review · 🔇 Audio</div>
+            </div>
+            <div class="deck-due">3</div>
+          </div>
+          <div class="deck-row done">
+            <div class="deck-info">
+              <div class="deck-title">ALC :: Completed Deck Example</div>
+              <div class="deck-sub">All caught up for today</div>
+            </div>
+            <div class="deck-due muted">0</div>
+          </div>
+        </div>
+      </main>
+    </section>
+
+    <!-- SCREEN 2: CARD REVIEW (Reading-First + Trusted Progressive Hints + Audio Skip) -->
+    <section id="screen-review" class="screen hidden">
+      <header class="review-bar">
+        <button id="btn-back-home" type="button" class="nav-btn">← Decks</button>
+        <div class="review-meta">
+          <div id="review-deck-name" class="review-deck">ALC :: Core Engineering</div>
+          <div class="review-counts">4 new · 2 learn · 8 due</div>
+        </div>
+        <div class="top-actions">
+          <button id="btn-font-dec" type="button" class="icon-btn">A-</button>
+          <button id="btn-font-inc" type="button" class="icon-btn">A+</button>
+        </div>
+      </header>
+
+      <main id="review-body" class="review-main">
+        <!-- Audio-only card notice (shown only on audio-dependent cards) -->
+        <div id="audio-banner" class="audio-banner hidden">
+          <div class="audio-banner-text">
+            <strong>🔇 Audio required</strong> — PW3 has no speaker or Bluetooth. Skipping only defers this card for the current session (never alters FSRS or suspends).
+          </div>
+          <button id="btn-skip-audio" type="button" class="secondary-btn">Skip for this session</button>
+        </div>
+        <div id="audio-skipped-toast" class="info-banner hidden">
+          Skipped for this session only (0 FSRS/revlog changes). Showing next readable card.
+        </div>
+
+        <article id="card-article" class="card-article">
+          <div class="alc-meta-row">
+            <span class="alc-badge solid">CONCEPT</span>
+            <span class="alc-badge outline">SYSTEMS · PW3</span>
+          </div>
+
+          <h1 id="card-question" class="card-question">
+            为什么 ALC Ink 必须把 <code>collection.anki2</code> 和媒体从 <code>/var/local</code> 迁移到 <code>/mnt/us/ankink/data</code>，同时保留凭据在 <code>/var/local/ankink</code>？
+          </h1>
+
+          <!-- Trusted Client-Side Progressive Hints (declarative HTML, ZERO card JS) -->
+          <div id="hints-box" class="hints-box">
+            <div class="hint-item" data-alc-hint="1">
+              <button type="button" class="hint-toggle" data-hint-idx="1">▸ Show Hint 1 of 2 — 分区容量约束</button>
+              <div class="hint-body hidden">
+                Kindle Paperwhite 3 的 <code>/var/local</code> 系统分区总容量仅 <strong>60 MB</strong>，而 <code>/mnt/us</code> 用户存储有约 <strong>3.0 GB</strong>。
+              </div>
+            </div>
+            <div class="hint-item" data-alc-hint="2">
+              <button type="button" class="hint-toggle" data-hint-idx="2">▸ Show Hint 2 of 2 — 安全隔离边界</button>
+              <div class="hint-body hidden">
+                <code>/mnt/us</code> 会在连接电脑 USB 时直接挂载暴露；<code>/var/local/ankink</code>（<code>0700</code>）仅系统可见，用来保护 <code>host-key</code> 登录凭据。
+              </div>
+            </div>
+          </div>
+        </article>
+      </main>
+
+      <footer class="bottom-bar">
+        <button id="btn-show-answer" type="button" class="primary-cta full-width">Show Answer</button>
+      </footer>
+    </section>
+
+    <!-- SCREEN 3: ANSWER & RATING (Minimum Correct Answer vs Why/How) -->
+    <section id="screen-answer" class="screen hidden">
+      <header class="review-bar">
+        <button id="btn-back-home-2" type="button" class="nav-btn">← Decks</button>
+        <div class="review-meta">
+          <div class="review-deck">ALC :: Core Engineering</div>
+          <div class="review-counts">4 new · 2 learn · 8 due</div>
+        </div>
+        <div class="top-actions">
+          <button type="button" class="icon-btn" title="Undo">↶ Undo</button>
+          <button type="button" class="icon-btn" title="More">⋯</button>
+        </div>
+      </header>
+
+      <main class="review-main">
+        <article class="card-article compact-top">
+          <div class="question-recap">
+            为什么 ALC Ink 必须把 <code>collection.anki2</code> 和媒体迁移到 <code>/mnt/us/ankink/data</code>，同时保留凭据在 <code>/var/local/ankink</code>？
+          </div>
+
+          <div class="min-answer-box">
+            <div class="box-label">MINIMUM CORRECT ANSWER · 核心答案</div>
+            <p class="min-answer-text">
+              <strong>1. 防止系统分区写满：</strong><code>/var/local</code> 仅 60 MB，数据库与媒体必须放在 <code>/mnt/us</code>（~2.5 GB 可用）。<br>
+              <strong>2. 保护账号凭据：</strong><code>host-key</code> 留在 <code>/var/local/ankink</code>（<code>0600</code>），连接 USB 时不暴露。
+            </p>
+          </div>
+
+          <div class="why-how-box">
+            <div class="box-label outline">WHY / HOW · 原理与约束</div>
+            <p>
+              Anki 的 <code>rslib</code> 通过 <code>--collection</code> 控制数据库与同级 <code>collection.media/</code> 路径，通过 <code>--data-dir</code> 控制 <code>host-key</code> 与 <code>state.conf</code>。
+            </p>
+            <p>
+              <strong>FAT32 注意事项：</strong>插 USB 前务必点击 <code>× Close</code> 优雅关闭 <code>ankinkd</code>，避免 WAL 句柄未释放导致文件冲突。
+            </p>
+          </div>
+        </article>
+      </main>
+
+      <footer class="rating-bar">
+        <button type="button" class="rate-btn rate-again"><span class="rate-name">Again</span><span class="rate-int">1m</span></button>
+        <button type="button" class="rate-btn rate-hard"><span class="rate-name">Hard</span><span class="rate-int">6m</span></button>
+        <button type="button" class="rate-btn rate-good"><span class="rate-name">Good</span><span class="rate-int">1d</span></button>
+        <button type="button" class="rate-btn rate-easy"><span class="rate-name">Easy</span><span class="rate-int">4d</span></button>
+      </footer>
+    </section>
+  </div>
+  <script src="prototype.js"></script>
+</body>
+</html>

@@ -2,6 +2,26 @@
 
 All notable changes to **ALC Ink** are documented in this file.
 
+## [v0.1.0-alpha.1 (In Progress)] — Phase 1 (Stability)
+
+### Added
+- `.github/workflows/ci-armel.yml`: Least-privilege CI workflow for frontend contract/behavioral tests and `KINDLE_ABI=armel` Docker builds with SHA-256 manifest and provenance (no auto-release). *(Pending remote Fork push to execute)*
+- `POST /api/sync/media` & `ankink_anki_sync_media`: Dedicated, independent media sync path decoupled from `normal_sync` and `full_download`.
+- Persistent `syncMedia` setting (default `OFF` for PW3 safety) and manual "Sync media now" trigger in Settings.
+- Structured, credential-redacted `[sync]` diagnostic logging (`ts`, `op`, `stage`, `outcome`, `duration_ms`, `category`, redacted `detail`) in `src/http_server.cpp`.
+- POSIX `statvfs()` storage capacity preflight checks before collection sync, media sync, and full download.
+- `tests/phase1_behavior_test.js`: 8-scenario Node.js VM behavioral regression suite exercising `assets/app-settings.js` directly.
+
+### Changed
+- **Offline-first startup & close (`assets/app-settings.js`)**: Valid local collections load immediately without blocking on network sync or authentication; Close calls `/api/quit` directly without blocking on network sync.
+- **Deterministic SQLite teardown (`backend/rust/src/lib.rs`)**: Added `Drop` implementation to release `Collection` before Tokio runtime teardown.
+- **Isolated from stock AnkINK updates (`src/daemon_main.cpp`)**: Disabled upstream auto-update checks by default (`options.update_checks_enabled = false`).
+
+### Fixed
+- **Warning banner overlap (`assets/app.css`)**: Changed `.warning` from `position: fixed` to in-flow `position: relative` so sticky error banners no longer cover `« Decks`, deck titles, or the activity heatmap.
+
+---
+
 ## [Unreleased] — Phase 0 (Project Foundation)
 
 ### Added

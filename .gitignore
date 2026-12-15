@@ -4,6 +4,7 @@
 /dist/
 /backend/rust/target/
 /.ankink-simulator/
+tools/pw3-isolated-test/generated_synthetic/
 /third_party/anki/
 
 # Credentials and device-local collections

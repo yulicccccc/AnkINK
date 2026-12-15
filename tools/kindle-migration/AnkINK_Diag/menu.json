@@ -1,0 +1,17 @@
+{
+  "items": [
+    {
+      "name": "AnkINK Diag (Read-Only)",
+      "priority": 1,
+      "items": [
+        {
+          "name": "Run Storage & Log Diagnostics",
+          "priority": 1,
+          "action": "/mnt/us/extensions/AnkINK_Diag/diag.sh",
+          "exitmenu": false,
+          "status": true
+        }
+      ]
+    }
+  ]
+}

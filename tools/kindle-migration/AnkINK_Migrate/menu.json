@@ -1,0 +1,17 @@
+{
+  "items": [
+    {
+      "name": "AnkINK Safe Migrate",
+      "priority": 1,
+      "items": [
+        {
+          "name": "Migrate Data & Free /var/local",
+          "priority": 1,
+          "action": "/mnt/us/extensions/AnkINK_Migrate/migrate.sh",
+          "exitmenu": false,
+          "status": true
+        }
+      ]
+    }
+  ]
+}

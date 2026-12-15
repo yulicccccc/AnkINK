@@ -15,6 +15,9 @@
   var mediaSyncError = "";
   var syncMediaEnabled = false;
   var mediaSyncInFlight = false;
+  var cardLineHeight = "normal";
+  var cardMargin = "medium";
+  var cardLayoutMode = "normalized";
   var aboutLogoTimer = null, aboutLogoReady = false, aboutLogoPending = false;
   var mathNodes = [], mathRepairTimer = null;
   var showAnswerControlTimer = null;
@@ -1171,10 +1174,16 @@
       parseInt(settings.reviewsSinceFullRefresh || "0", 10) || 0);
     syncMediaEnabled = settings.syncMedia === true || settings.syncMedia === "1";
     mediaSyncState = syncMediaEnabled ? "idle" : "disabled";
+    cardLineHeight = (settings.cardLineHeight === "compact" || settings.cardLineHeight === "relaxed")
+      ? settings.cardLineHeight : "normal";
+    cardMargin = (settings.cardMargin === "narrow" || settings.cardMargin === "wide")
+      ? settings.cardMargin : "medium";
+    cardLayoutMode = settings.cardLayoutMode === "original" ? "original" : "normalized";
     try { parsed = JSON.parse(settings.collapsedDecks || "{}"); }
     catch (ignored) { parsed = {}; }
     collapsedDecks = parsed && typeof parsed === "object" ? parsed : {};
     chooseRotationMode(rotationMode, false);
+    applyReadingLayout(false);
     applyFontScale(false); applyCardFont(false); updateNightButton();
     updateSyncStatus();
   }
@@ -1240,11 +1249,98 @@
       }, 0);
     }, 12);
   }
+  function isProtectedTypographyNode(el) {
+    var tag = (el.tagName || "").toUpperCase();
+    if (tag === "SUP" || tag === "SUB" || tag === "SMALL" || tag === "IMG" || tag === "TABLE") return true;
+    var cur = el;
+    while (cur && cur.id !== "front" && cur.id !== "back-face") {
+      if (cur.className && String(cur.className).indexOf("katex") >= 0) return true;
+      cur = cur.parentNode;
+    }
+    return false;
+  }
+  function normalizeCardTypography(container) {
+    if (!container || !container.getElementsByTagName) return;
+    var basePx = Math.round(32 * fontScale);
+    var minPx = Math.round(basePx * 0.85);
+    var maxPx = Math.round(basePx * 1.35);
+    var nodes = container.getElementsByTagName("*"), i, el, orig, parsed, clamped;
+    for (i = 0; i < nodes.length; ++i) {
+      el = nodes[i];
+      if (isProtectedTypographyNode(el)) continue;
+      if (cardLayoutMode === "original") {
+        orig = el.getAttribute("data-alc-orig-fs");
+        if (orig !== null) {
+          el.style.fontSize = orig;
+          el.removeAttribute("data-alc-orig-fs");
+        }
+        continue;
+      }
+      if (el.style && el.style.fontSize && el.style.fontSize.indexOf("px") > 0) {
+        if (el.getAttribute("data-alc-orig-fs") === null)
+          el.setAttribute("data-alc-orig-fs", el.style.fontSize);
+        parsed = parseFloat(el.style.fontSize);
+        if (!isNaN(parsed) && parsed > 0) {
+          clamped = Math.max(minPx, Math.min(maxPx, Math.round(parsed * fontScale)));
+          el.style.fontSize = clamped + "px";
+        }
+      }
+    }
+  }
+  function transformAudioMarkers(html, isFront) {
+    var text = html || "";
+    var hadSound = /\[sound:[^\]]+\]/i.test(text);
+    if (!hadSound) return text;
+    var replaced = text.replace(/\[sound:[^\]]+\]/gi, '<span class="alc-audio-badge">&#128263; Audio</span>');
+    if (isFront) {
+      var plain = text.replace(/\[sound:[^\]]+\]/gi, "").replace(/<[^>]+>/g, "").replace(/&nbsp;/gi, " ").replace(/\s+/g, "");
+      if (plain.length < 4) {
+        replaced = '<div class="alc-audio-only-notice">&#128263; Audio-dependent question &mdash; unavailable on PW3.</div>' + replaced;
+      }
+    }
+    return replaced;
+  }
+  function updateAaPanelState() {
+    if (byId("aa-font-val")) byId("aa-font-val").innerHTML = Math.round(fontScale * 100) + "%";
+    var groups = [
+      ["aa-line-height", cardLineHeight],
+      ["aa-margin", cardMargin],
+      ["aa-layout", cardLayoutMode]
+    ], g, btns, j;
+    for (g = 0; g < groups.length; ++g) {
+      btns = document.getElementsByName(groups[g][0]);
+      for (j = 0; j < btns.length; ++j) {
+        btns[j].className = btns[j].getAttribute("data-value") === groups[g][1] ? "selected" : "";
+      }
+    }
+  }
+  function applyReadingLayout(persist) {
+    var cardEl = byId("card");
+    if (cardEl) {
+      var cls = (cardEl.className || "").replace(/\balc-(lh|margin)-(compact|normal|relaxed|narrow|medium|wide)\b/g, "")
+        .replace(/\balc-normalized\b/g, "").replace(/\s+/g, " ").trim();
+      cls += " alc-lh-" + cardLineHeight + " alc-margin-" + cardMargin;
+      if (cardLayoutMode === "normalized") cls += " alc-normalized";
+      cardEl.className = cls;
+    }
+    if (persist !== false) {
+      saveSetting("cardLineHeight", cardLineHeight);
+      saveSetting("cardMargin", cardMargin);
+      saveSetting("cardLayoutMode", cardLayoutMode);
+    }
+    updateAaPanelState();
+    scheduleScrollButtonUpdate();
+  }
   function applyFontScale(persist) {
-    byId("front").style.fontSize = Math.round(32 * fontScale) + "px";
-    byId("back-face").style.fontSize = Math.round(26 * fontScale) + "px";
+    var frontPx = Math.round(32 * fontScale);
+    var backPx = cardLayoutMode === "normalized" ? frontPx : Math.round(26 * fontScale);
+    byId("front").style.fontSize = frontPx + "px";
+    byId("back-face").style.fontSize = backPx + "px";
+    normalizeCardTypography(byId("front"));
+    normalizeCardTypography(byId("back-face"));
     if (persist !== false) saveSetting("fontScale", String(fontScale));
     updateFontSizeChoices();
+    updateAaPanelState();
     scheduleScrollButtonUpdate();
   }
   function updateFontSizeChoices() {
@@ -1500,9 +1596,12 @@
           hide(byId("show-controls")); runScheduledRefresh(); scheduleScrollButtonUpdate();
           return;
         }
-        state.card = card; applyCardCss(card.css); safeHtml(byId("front"), card.front, "Empty front field");
+        state.card = card; applyCardCss(card.css);
+        safeHtml(byId("front"), transformAudioMarkers(card.front, true), "Empty front field");
         updateCardFlag(card.flag);
-        safeHtml(byId("back-face"), answerOnly(card.back), "No additional fields");
+        safeHtml(byId("back-face"), transformAudioMarkers(answerOnly(card.back), false), "No additional fields");
+        normalizeCardTypography(byId("front"));
+        normalizeCardTypography(byId("back-face"));
         collectCardMath(); resetCardScroll(); scheduleMathRepair(0);
         updateCounts(card.counts);
         if (card.buttons && card.buttons.length === 4) {
@@ -1866,6 +1965,38 @@
         syncMediaNow();
       };
     }
+    if (byId("aa-toggle")) {
+      byId("aa-toggle").onclick = function () {
+        var panel = byId("aa-panel");
+        updateAaPanelState();
+        if (panel.className.indexOf("hidden") >= 0) show(panel); else hide(panel);
+      };
+    }
+    if (byId("aa-close")) {
+      byId("aa-close").onclick = function () { hide(byId("aa-panel")); };
+    }
+    if (byId("aa-font-plus")) {
+      byId("aa-font-plus").onclick = function () { changeFontScale(1); };
+    }
+    if (byId("aa-font-minus")) {
+      byId("aa-font-minus").onclick = function () { changeFontScale(-1); };
+    }
+    var lhButtons = document.getElementsByName("aa-line-height");
+    for (i = 0; i < lhButtons.length; ++i) lhButtons[i].onclick = function () {
+      cardLineHeight = this.getAttribute("data-value");
+      applyReadingLayout(true);
+    };
+    var marginButtons = document.getElementsByName("aa-margin");
+    for (i = 0; i < marginButtons.length; ++i) marginButtons[i].onclick = function () {
+      cardMargin = this.getAttribute("data-value");
+      applyReadingLayout(true);
+    };
+    var layoutButtons = document.getElementsByName("aa-layout");
+    for (i = 0; i < layoutButtons.length; ++i) layoutButtons[i].onclick = function () {
+      cardLayoutMode = this.getAttribute("data-value");
+      applyReadingLayout(true);
+      applyFontScale(false);
+    };
   }());
   byId("account-cancel").onclick = function () { hide(byId("account-dialog")); };
   byId("account-logout").onclick = function () {

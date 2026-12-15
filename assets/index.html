@@ -28,10 +28,45 @@
       <button id="rotation" class="mode-button rotation-button" type="button" title="Rotation locked" aria-label="Rotation locked">⌽</button>
       <button id="sync" class="header-button icon-button" type="button" title="Sync">&#8651;</button>
       <button id="night-mode" class="mode-button" type="button" title="Night mode">&#9789;</button>
-      <span class="font-controls"><button id="font-plus" type="button">+</button><button id="font-minus" type="button">&minus;</button></span>
+      <button id="aa-toggle" class="header-button aa-button" type="button" title="Reading typography">Aa</button>
+      <span class="font-controls" style="display:none"><button id="font-plus" type="button">+</button><button id="font-minus" type="button">&minus;</button></span>
     </div>
   </div>
   <div id="warning" class="warning hidden"></div>
+  <div id="aa-panel" class="aa-panel hidden" role="dialog" aria-label="Reading typography">
+    <div class="aa-row">
+      <span class="aa-label">Size</span>
+      <span class="aa-choices">
+        <button id="aa-font-minus" type="button">A&minus;</button>
+        <span id="aa-font-val" class="aa-val">100%</span>
+        <button id="aa-font-plus" type="button">A+</button>
+      </span>
+    </div>
+    <div class="aa-row">
+      <span class="aa-label">Spacing</span>
+      <span class="aa-choices">
+        <button type="button" name="aa-line-height" data-value="compact">Compact</button>
+        <button type="button" name="aa-line-height" data-value="normal">Standard</button>
+        <button type="button" name="aa-line-height" data-value="relaxed">Relaxed</button>
+      </span>
+    </div>
+    <div class="aa-row">
+      <span class="aa-label">Margins</span>
+      <span class="aa-choices">
+        <button type="button" name="aa-margin" data-value="narrow">Narrow</button>
+        <button type="button" name="aa-margin" data-value="medium">Medium</button>
+        <button type="button" name="aa-margin" data-value="wide">Wide</button>
+      </span>
+    </div>
+    <div class="aa-row">
+      <span class="aa-label">Layout</span>
+      <span class="aa-choices">
+        <button type="button" name="aa-layout" data-value="normalized">Normalized</button>
+        <button type="button" name="aa-layout" data-value="original">Original</button>
+        <button id="aa-close" type="button" class="aa-done">Done</button>
+      </span>
+    </div>
+  </div>
 
   <div id="account-dialog" class="dialog-overlay hidden" role="dialog" aria-labelledby="account-dialog-title">
     <div class="confirm-dialog">

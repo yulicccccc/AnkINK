@@ -91,8 +91,8 @@ assert.match(whisperTouch, /win_mgr_utils_new_name\(0, "application"\)/);
 assert.match(whisperTouch, /win_mgr_utils_add_is_wisper_touch_supported\(name, 1\)/);
 assert.match(index, /class="header-actions"[\s\S]*id="close"[\s\S]*id="refresh"[\s\S]*id="rotation"[\s\S]*id="sync"[\s\S]*id="night-mode"[\s\S]*class="font-controls"/);
 const headerActions = index.match(/<div class="header-actions">([\s\S]*?)<\/div>/)[1];
-assert.equal([...headerActions.matchAll(/<button\b/g)].length, 7,
-  "header must contain exactly seven uniformly sized action buttons");
+assert.equal([...headerActions.matchAll(/<button\b/g)].length, 8,
+  "header must contain eight action buttons including the Phase 2.1 Aa toggle");
 assert.match(index, /id="busy-indicator" class="busy-indicator"/);
 assert.match(appCss, /\.header-actions > button, \.font-controls button\s*{[^}]*width:\s*66px;[^}]*height:\s*66px;/);
 assert.match(appCss, /\.header-actions\s*{[^}]*position:\s*fixed;[^}]*right:\s*4%;[^}]*width:\s*492px;/);

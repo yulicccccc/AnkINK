@@ -48,6 +48,9 @@ const settings = {
   nightMode: '0',
   nightModeAvailable: false,
   syncMedia: false,
+  cardLineHeight: 'normal',
+  cardMargin: 'medium',
+  cardLayoutMode: 'normalized',
   simulator: true
 };
 

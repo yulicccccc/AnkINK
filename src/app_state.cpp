@@ -89,6 +89,9 @@ AppState::AppState(std::string data_directory)
                  {"fullRefreshMode", "manual"},
                  {"reviewsSinceFullRefresh", "0"},
                  {"syncMedia", "0"},
+                 {"cardLineHeight", "normal"},
+                 {"cardMargin", "medium"},
+                 {"cardLayoutMode", "normalized"},
                  {"collapsedDecks", "{}"}}) {
   load();
 }
@@ -111,6 +114,12 @@ bool AppState::valid_setting(const std::string &key,
     return one_of(value, {"manual", "every-card", "every-five"});
   if (key == "reviewsSinceFullRefresh") return unsigned_number(value, 5);
   if (key == "syncMedia") return value == "0" || value == "1";
+  if (key == "cardLineHeight")
+    return one_of(value, {"compact", "normal", "relaxed"});
+  if (key == "cardMargin")
+    return one_of(value, {"narrow", "medium", "wide"});
+  if (key == "cardLayoutMode")
+    return one_of(value, {"normalized", "original"});
   if (key == "collapsedDecks")
     return value.size() <= 65536 && value.size() >= 2 &&
            value.front() == '{' && value.back() == '}';
@@ -167,6 +176,9 @@ std::string AppState::settings_json() const {
          << R"(,"fullRefreshMode":)" << json_string(settings_.at("fullRefreshMode"))
          << R"(,"reviewsSinceFullRefresh":)" << settings_.at("reviewsSinceFullRefresh")
          << R"(,"syncMedia":)" << (settings_.at("syncMedia") == "1" ? "true" : "false")
+         << R"(,"cardLineHeight":)" << json_string(settings_.at("cardLineHeight"))
+         << R"(,"cardMargin":)" << json_string(settings_.at("cardMargin"))
+         << R"(,"cardLayoutMode":)" << json_string(settings_.at("cardLayoutMode"))
          << R"(,"collapsedDecks":)" << json_string(settings_.at("collapsedDecks")) << '}';
   return output.str();
 }

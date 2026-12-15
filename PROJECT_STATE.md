@@ -1,7 +1,7 @@
 # PROJECT_STATE — ALC Ink
 
 - **Last Updated**: 2026-12-15
-- **Current Phase**: Phase 1.2A — Minimum Safety Hardening (**CI PASSED**; awaiting Architect + user authorization to execute Phase 1.2B Isolated PW3 Device Validation)
+- **Current Phase**: Phase 1.2B — Isolated PW3 Physical Device Validation (**CORE PASS**; at Phase 1.2C review gate awaiting Architect review)
 - **Target Milestone**: `ALC Ink v0.1.0-alpha.1 — Stability Preview`
 - **Local Repository**: `~/dev/ALC-Ink` (independent personal dev directory outside cloud sync and USB)
 - **Upstream Baseline**: `nimamox/AnkINK` tag `v0.5.1` (`2d1f0f2f5d1df72bd30ab31316a9e238d32b466b`)
@@ -21,14 +21,23 @@
 
 ## Verified ARMEL CI Builds
 
-- **Latest Hardened Build (Phase 1.2A + 1.2B Prep)**:
-  - **CI Run URL**: `https://github.com/yulicccccc/AnkINK/actions/runs/49616349729`
-  - **Commit Built**: `8d1c3a33a784d699890038b42faef7b63c0e597c` (`phase1/stability`, includes `e7a5d4f` safety hardening + `8d1c3a3` isolated test kit)
-  - **Job 1 (`Frontend ES5, Contract & Behavioral Tests`)**: ✅ `success` (9/9 behavioral scenarios + 4 upstream/Phase 0 suites + LF check)
-  - **Job 2 (`Build & Validate ARMEL Kindle Package`)**: ✅ `success` (`KINDLE_ABI=armel`, `validate-kindle-runtime.sh`, `check-rust-float-abi.sh`, QEMU check)
-  - **Downloadable Artifact**: `alc-ink-kindle-armel-8d1c3a33a784d699890038b42faef7b63c0e597c` (ID `16917691680`, `11,301,483` bytes)
-- **Previous Build (Phase 1.1)**:
+- **Latest Verified Build (Phase 1.2B Preflight + Isolated Test Kit)**:
+  - **CI Run URL**: `https://github.com/yulicccccc/AnkINK/actions/runs/49620538218`
+  - **Commit Built**: `3ac98d06819f9431b18bf5a122b861c5ff3b0825` (`phase1/stability`)
+  - **Artifact**: `alc-ink-kindle-armel-3ac98d06819f9431b18bf5a122b861c5ff3b0825` (ID `16917828503`, `11,306,464` bytes, ZIP `sha256:e80d03afe273da87ff38239df17cfe616611e5fa3a28506ab8e028916a722c6e`, TAR.GZ `sha256:917f6498157662c97fc15d619e52b5a0c53d294bc285de14f3b96eda74ffd93f`)
+- **Previous Builds**:
+  - Run `49616349729` (`8d1c3a3`, Artifact `16917691680`) — ✅ `success`
   - Run `49611817532` (`4e4d462`, Artifact `16915072059`) — ✅ `success`
+
+## Phase 1.2B Physical PW3 Validation Results (2026-12-15)
+
+- **Device**: Kindle Paperwhite 3 (7th Gen, Firmware `5.16.2.1.1`, Kernel `3.0.35-lab126`, ARMEL, 512 MB RAM)
+- **Offline Isolated Launch (`AnkINK_Test`)**: ✅ PASS — 18 synthetic cards (16 Basic + 2 real Cloze) opened, flipped, and graded offline without login/sync.
+- **SQLite Durability & WAL Shutdown**: ✅ PASS — `D:\ankink-test\data\collection.anki2` `PRAGMA integrity_check = ok`, `notes=18, cards=18, revlog_count=2` persisted cleanly, zero leftover `-wal`/`-shm` files, `org.ankink.app` exited with `exitcode=0, abnormal_exit=0`.
+- **Storage & Memory Safety**: ✅ PASS — `/var/local` remained at `21.1M / 60.0M` (`37%`, `35.7M` free); `502 MB` total RAM, `217 MB` available with buffers/cache; zero OOM/ENOSPC in `dmesg`.
+- **Production Isolation**: ✅ PASS — production `collection.anki2` SHA-256 100% unchanged; `/var/local/ankink` credentials untouched; KUAL/jailbreak intact.
+- **Native Kindle Reading**: ✅ PASS (with caveat) — opening a large (31–54 MB) image-heavy `.azw3` immediately after exiting Mesquite threw a transient reader error when raw free RAM was `8 MB` (`217 MB` reclaimable cache); after a normal Kindle restart the book opened normally.
+- **Remaining Unverified / Deferred**: 5x repeated launch/close soak, 20-minute continuous review soak, native C++ fault-injection tests, and isolated sync server protocol tests.
 
 ## Explicitly Untested / Remaining Gates Before Release
 

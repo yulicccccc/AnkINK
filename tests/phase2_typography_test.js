@@ -136,52 +136,79 @@ function runHarness(initialSettings) {
   assert.match(h.getEl('card').className, /\balc-lh-normal\b/);
   assert.match(h.getEl('card').className, /\balc-margin-medium\b/);
 
-  // 2. Toggle to Original layout fallback -> legacy 32px / 26px + persisted
+  // 2. Toggle to Original layout fallback -> legacy 32px / 26px + strips alc-lh/alc-margin + persisted
   h.lBtns[1].onclick();
   assert.equal(h.getEl('front').style.fontSize, '32px');
   assert.equal(h.getEl('back-face').style.fontSize, '26px', 'Original layout must restore legacy 26px back size');
   assert.doesNotMatch(h.getEl('card').className, /\balc-normalized\b/);
+  assert.doesNotMatch(h.getEl('card').className, /\balc-lh-/, 'Original mode must not apply alc-lh overrides');
+  assert.doesNotMatch(h.getEl('card').className, /\balc-margin-/, 'Original mode must not apply alc-margin overrides');
   assert(h.requests.some((r) => r.path === '/api/settings' && r.body.includes('key=cardLayoutMode&value=original')));
 
-  // 3. Change line spacing & margins -> applied immediately & persisted
+  // Switch back to Normalized, change line spacing, margins & font -> applied immediately & persisted
+  h.lBtns[0].onclick();
   h.lhBtns[2].onclick(); // relaxed
   h.mBtns[2].onclick();  // wide
   assert.match(h.getEl('card').className, /\balc-lh-relaxed\b/);
   assert.match(h.getEl('card').className, /\balc-margin-wide\b/);
   assert(h.requests.some((r) => r.path === '/api/settings' && r.body.includes('key=cardLineHeight&value=relaxed')));
   assert(h.requests.some((r) => r.path === '/api/settings' && r.body.includes('key=cardMargin&value=wide')));
+
+  // 3b. Aa font selector changes cardFont & persists
+  h.getEl('aa-card-font').value = 'Helvetica';
+  h.getEl('aa-card-font').onchange();
+  assert.equal(h.getEl('card-font').value, 'Helvetica');
+  assert(h.requests.some((r) => r.path === '/api/settings' && r.body.includes('key=cardFont&value=Helvetica')));
 }
 
-// 4. Audio marker transformation (optional vs audio-only)
+// 4. Audio marker transformation (short valid words like own/DNA/RNA must NOT be flagged audio-only)
 {
   const h = runHarness({});
-  const opt = h.helpers.transformAudioMarkers('Word definition [sound:word_123.mp3]', true);
-  assert.doesNotMatch(opt, /word_123\.mp3/, 'Raw audio filename must be hidden');
-  assert.match(opt, /alc-audio-badge/, 'Clean audio badge must be rendered');
-  assert.doesNotMatch(opt, /alc-audio-only-notice/, 'Optional audio with text must not trigger audio-only banner');
+  for (const shortWord of ['own', 'DNA', 'RNA', '一']) {
+    const opt = h.helpers.transformAudioMarkers(shortWord + ' [sound:word_123.mp3]', true);
+    assert.doesNotMatch(opt, /word_123\.mp3/, 'Raw audio filename must be hidden');
+    assert.match(opt, /\[Audio\]/, 'Plain monochrome [Audio] badge must be rendered');
+    assert.doesNotMatch(opt, /alc-audio-only-notice/, `Valid short word "${shortWord}" must NOT trigger audio-only banner`);
+  }
 
   const audioOnly = h.helpers.transformAudioMarkers('<div>[sound:listen_only.mp3]</div>', true);
   assert.doesNotMatch(audioOnly, /listen_only\.mp3/);
-  assert.match(audioOnly, /alc-audio-only-notice/, 'Audio-only front face must show honest PW3 unavailable notice');
+  assert.match(audioOnly, /alc-audio-only-notice/, 'Empty-text audio front face must show honest PW3 unavailable notice');
+  assert.match(audioOnly, /\[Audio unavailable on PW3\]/);
 }
 
-// 5. Nested inline font clamping protects sup/sub/.katex and is reversible
+// 5. Nested inline font clamping is deterministic, idempotent, reversible across repeated A+/A-, and protects sup/sub/.katex
 {
   const h = runHarness({ fontScale: '1', cardLayoutMode: 'normalized' });
-  const tinyDiv = { tagName: 'DIV', className: '', style: { fontSize: '11px' }, attrs: {}, getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; } };
+  const tinyDiv = { tagName: 'DIV', className: '', style: { fontSize: '12px' }, attrs: {}, getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; } };
+  const midDiv = { tagName: 'DIV', className: '', style: { fontSize: '30px' }, attrs: {}, getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; } };
   const supEl = { tagName: 'SUP', className: '', style: { fontSize: '11px' }, attrs: {}, getAttribute() { return null; }, setAttribute() {}, removeAttribute() {} };
   const katexEl = { tagName: 'SPAN', className: 'katex-html', style: { fontSize: '11px' }, attrs: {}, getAttribute() { return null; }, setAttribute() {}, removeAttribute() {} };
-  const fakeContainer = { getElementsByTagName: () => [tinyDiv, supEl, katexEl] };
+  const fakeContainer = { getElementsByTagName: () => [tinyDiv, midDiv, supEl, katexEl] };
 
   h.helpers.normalizeCardTypography(fakeContainer);
-  assert.equal(tinyDiv.style.fontSize, '27px', 'Tiny 11px div must be clamped up to 85% of base (27px)');
+  const at100Tiny = tinyDiv.style.fontSize;
+  const at100Mid = midDiv.style.fontSize;
+  assert.equal(at100Tiny, '27px', 'Tiny 12px div must be clamped up to 85% of base (27px)');
+  assert.equal(at100Mid, '30px');
   assert.equal(supEl.style.fontSize, '11px', '<sup> must remain untouched');
   assert.equal(katexEl.style.fontSize, '11px', '.katex must remain untouched');
 
-  // Switch back to original -> restores 11px
+  // Repeated A+ x3 then A- x3 must return EXACTLY to at100 values (no scaling drift!)
+  h.getEl('aa-font-plus').onclick(); h.helpers.normalizeCardTypography(fakeContainer);
+  h.getEl('aa-font-plus').onclick(); h.helpers.normalizeCardTypography(fakeContainer);
+  h.getEl('aa-font-plus').onclick(); h.helpers.normalizeCardTypography(fakeContainer);
+  h.getEl('aa-font-minus').onclick(); h.helpers.normalizeCardTypography(fakeContainer);
+  h.getEl('aa-font-minus').onclick(); h.helpers.normalizeCardTypography(fakeContainer);
+  h.getEl('aa-font-minus').onclick(); h.helpers.normalizeCardTypography(fakeContainer);
+  assert.equal(tinyDiv.style.fontSize, at100Tiny, 'Repeated A+/A- must return deterministically to 27px without drift');
+  assert.equal(midDiv.style.fontSize, at100Mid, 'Repeated A+/A- must return deterministically to 30px without drift');
+
+  // Switch back to original -> restores original 12px / 30px
   h.lBtns[1].onclick();
   h.helpers.normalizeCardTypography(fakeContainer);
-  assert.equal(tinyDiv.style.fontSize, '11px', 'Original layout must restore original inline font-size');
+  assert.equal(tinyDiv.style.fontSize, '12px', 'Original layout must restore original inline font-size');
+  assert.equal(midDiv.style.fontSize, '30px');
 }
 
-console.log('Phase 2.1 typography & audio behavioral tests passed (5/5 suites)');
+console.log('Phase 2.1 typography & audio behavioral tests passed (6/6 suites)');

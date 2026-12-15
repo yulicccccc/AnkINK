@@ -1277,9 +1277,12 @@
         continue;
       }
       if (el.style && el.style.fontSize && el.style.fontSize.indexOf("px") > 0) {
-        if (el.getAttribute("data-alc-orig-fs") === null)
-          el.setAttribute("data-alc-orig-fs", el.style.fontSize);
-        parsed = parseFloat(el.style.fontSize);
+        orig = el.getAttribute("data-alc-orig-fs");
+        if (orig === null) {
+          orig = el.style.fontSize;
+          el.setAttribute("data-alc-orig-fs", orig);
+        }
+        parsed = parseFloat(orig);
         if (!isNaN(parsed) && parsed > 0) {
           clamped = Math.max(minPx, Math.min(maxPx, Math.round(parsed * fontScale)));
           el.style.fontSize = clamped + "px";
@@ -1291,17 +1294,19 @@
     var text = html || "";
     var hadSound = /\[sound:[^\]]+\]/i.test(text);
     if (!hadSound) return text;
-    var replaced = text.replace(/\[sound:[^\]]+\]/gi, '<span class="alc-audio-badge">&#128263; Audio</span>');
+    var replaced = text.replace(/\[sound:[^\]]+\]/gi, '<span class="alc-audio-badge">[Audio]</span>');
     if (isFront) {
+      var hasImg = /<img\b/i.test(text);
       var plain = text.replace(/\[sound:[^\]]+\]/gi, "").replace(/<[^>]+>/g, "").replace(/&nbsp;/gi, " ").replace(/\s+/g, "");
-      if (plain.length < 4) {
-        replaced = '<div class="alc-audio-only-notice">&#128263; Audio-dependent question &mdash; unavailable on PW3.</div>' + replaced;
+      if (!hasImg && plain.length === 0) {
+        replaced = '<div class="alc-audio-only-notice">[Audio unavailable on PW3]</div>' + replaced;
       }
     }
     return replaced;
   }
   function updateAaPanelState() {
     if (byId("aa-font-val")) byId("aa-font-val").innerHTML = Math.round(fontScale * 100) + "%";
+    if (byId("aa-card-font")) byId("aa-card-font").value = cardFont;
     var groups = [
       ["aa-line-height", cardLineHeight],
       ["aa-margin", cardMargin],
@@ -1319,9 +1324,10 @@
     if (cardEl) {
       var cls = (cardEl.className || "").replace(/\balc-(lh|margin)-(compact|normal|relaxed|narrow|medium|wide)\b/g, "")
         .replace(/\balc-normalized\b/g, "").replace(/\s+/g, " ").trim();
-      cls += " alc-lh-" + cardLineHeight + " alc-margin-" + cardMargin;
-      if (cardLayoutMode === "normalized") cls += " alc-normalized";
-      cardEl.className = cls;
+      if (cardLayoutMode === "normalized") {
+        cls += " alc-normalized alc-lh-" + cardLineHeight + " alc-margin-" + cardMargin;
+      }
+      cardEl.className = cls.trim();
     }
     if (persist !== false) {
       saveSetting("cardLineHeight", cardLineHeight);
@@ -1980,6 +1986,14 @@
     }
     if (byId("aa-font-minus")) {
       byId("aa-font-minus").onclick = function () { changeFontScale(-1); };
+    }
+    if (byId("aa-card-font")) {
+      byId("aa-card-font").onchange = function () {
+        if (!cardFonts[this.value]) return;
+        cardFont = this.value;
+        if (byId("card-font")) byId("card-font").value = cardFont;
+        applyCardFont();
+      };
     }
     var lhButtons = document.getElementsByName("aa-line-height");
     for (i = 0; i < lhButtons.length; ++i) lhButtons[i].onclick = function () {

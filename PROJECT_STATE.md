@@ -33,13 +33,15 @@
 
 - **Device**: Kindle Paperwhite 3 (7th Gen, Firmware `5.16.2.1.1`, Kernel `3.0.35-lab126`, ARMEL, 512 MB RAM)
 - **Offline Isolated Launch (`AnkINK_Test`)**: ✅ PASS — 18 synthetic cards (16 Basic + 2 real Cloze) opened, flipped, and graded offline without login/sync.
-- **SQLite Durability & WAL Shutdown**: ✅ PASS — `D:\ankink-test\data\collection.anki2` `PRAGMA integrity_check = ok`, `notes=18, cards=18, revlog_count=2` persisted cleanly, zero leftover `-wal`/`-shm` files, `org.ankink.app` exited with `exitcode=0, abnormal_exit=0`.
+- **SQLite Durability & WAL Shutdown**: ✅ PASS (initial) — `D:\ankink-test\data\collection.anki2` `PRAGMA integrity_check = ok`, `notes=18, cards=18, revlog_count=2` (2 `Good` ratings verified; `Again`, `Hard`, `Easy` remain untested), zero leftover `-wal`/`-shm` files, `org.ankink.app` exited with `exitcode=0, abnormal_exit=0` (independent daemon PID termination check still needed before USB mount).
 - **Storage & Memory Safety**: ✅ PASS — `/var/local` remained at `21.1M / 60.0M` (`37%`, `35.7M` free); `502 MB` total RAM, `217 MB` available with buffers/cache; zero OOM/ENOSPC in `dmesg`.
 - **Production Isolation**: ✅ PASS — production `collection.anki2` SHA-256 100% unchanged; `/var/local/ankink` credentials untouched; KUAL/jailbreak intact.
-- **Native Kindle Reading**: ✅ PASS (with caveat) — opening a large (31–54 MB) image-heavy `.azw3` immediately after exiting Mesquite threw a transient reader error when raw free RAM was `8 MB` (`217 MB` reclaimable cache); after a normal Kindle restart the book opened normally.
-- **Remaining Unverified / Deferred**: 5x repeated launch/close soak, 20-minute continuous review soak, native C++ fault-injection tests, and isolated sync server protocol tests.
+- **Native Kindle Reading After Close**: ⚠️ **PARTIAL FAIL** — opening a large (31–54 MB) image-heavy `.azw3` immediately after exiting Mesquite threw a transient reader error; book opened normally after restarting Kindle. Root cause under investigation in Phase 1.2C (possible upstream Issue #1 symptom; do NOT assume memory exhaustion without evidence).
+- **Remaining Unverified / Deferred**: `Again`/`Hard`/`Easy` ratings, 5x repeated launch/close soak, 20-minute continuous review soak, independent `ankinkd` termination check, native C++ fault-injection tests, and isolated sync server protocol tests.
 
 ## Explicitly Untested / Remaining Gates Before Release
 
-- **UNTESTED — Native C++/Rust unit tests for SQLite shutdown durability & runtime ENOSPC**: Planned for follow-up hardening or Phase 1.2 verification.
-- **UNTESTED — Physical Kindle PW3 verification & real `Sync failed` log capture**: Stopped at pre-deployment review gate; awaiting separate Architect + user approval before installing on PW3.
+- **PARTIAL FAIL — Native Kindle reading after Close**: Must open normal Kindle books immediately after Close without restarting Kindle.
+- **UNTESTED — Complete physical stability matrix**: All 4 ratings (`Again`/`Hard`/`Easy` + `Good`), 5x launch/close cycles, 20-minute continuous review soak, and real ALC card compatibility (Phase 1.2C).
+- **UNTESTED — Native C++/Rust fault-injection tests**: Runtime `ENOSPC` recovery, SQLite shutdown stress, and C++ log redaction unit tests.
+- **BLOCKED — Sync protocol integration**: Production AnkiWeb remains out of scope; awaiting isolated authorized test sync server.

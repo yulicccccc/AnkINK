@@ -7,6 +7,7 @@ ANKINK_APPREG=/var/local/appreg.db
 ANKINK_PID_FILE=/var/tmp/ankinkd.pid
 ANKINK_LOG="$ANKINK_ROOT/ankinkd.log"
 ANKINK_DATA_DIR=/var/local/ankink
+ANKINK_COLLECTION_DIR="$ANKINK_ROOT/data"
 ANKINK_MESQUITE_CURRENT=/var/local/mesquite/ankink-current
 
 # Select the userspace ABI before executing any target code. Both firmware
@@ -109,10 +110,11 @@ sleep 1
 
 mkdir -p "$ANKINK_DATA_DIR"
 chmod 700 "$ANKINK_DATA_DIR"
+mkdir -p "$ANKINK_COLLECTION_DIR"
 : > "$ANKINK_LOG"
 setsid "$ANKINK_LOADER" --library-path "$ANKINK_LIBRARY_PATH" \
   "$ANKINK_DAEMON" \
-  --collection "$ANKINK_DATA_DIR/collection.anki2" \
+  --collection "$ANKINK_COLLECTION_DIR/collection.anki2" \
   --assets "$ANKINK_ROOT/share/ankink" \
   --data-dir "$ANKINK_DATA_DIR" \
   --ca-bundle "$ANKINK_ROOT/etc/ca-certificates.crt" \

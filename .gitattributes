@@ -1,0 +1,7 @@
+# Keep Unix LF line endings for Kindle shell scripts and assets
+*.sh text eol=lf
+*.js text eol=lf
+*.css text eol=lf
+*.html text eol=lf
+*.xml text eol=lf
+*.json text eol=lf

@@ -24,6 +24,7 @@ const ASSETS_DIR = path.join(REPO_ROOT, 'assets');
 const SIMULATOR_DIR = path.join(REPO_ROOT, 'simulator');
 const PORT = Number(process.env.ALC_SIM_PORT || 9257);
 const SIMULATE_SYNC_ERROR = process.env.ALC_SIM_SYNC_ERROR === '1' || process.argv.includes('--simulate-sync-error');
+const SIMULATE_MEDIA_ERROR = process.env.ALC_SIM_MEDIA_ERROR === '1' || process.argv.includes('--simulate-media-error');
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -46,6 +47,7 @@ const settings = {
   pageButtonMode: 'normal',
   nightMode: '0',
   nightModeAvailable: false,
+  syncMedia: false,
   simulator: true
 };
 
@@ -256,9 +258,24 @@ const server = http.createServer((req, res) => {
         statePersisted: true
       });
     }
+    if (pathname === '/api/sync/media') {
+      if (SIMULATE_MEDIA_ERROR) {
+        return sendJson(res, 200, {
+          type: 'error',
+          stage: 'preflight',
+          category: 'storage',
+          message: 'Simulated insufficient media storage (synthetic dev fixture)'
+        });
+      }
+      return sendJson(res, 200, {
+        type: 'media-sync',
+        stage: 'media_sync',
+        mediaSynced: true
+      });
+    }
     if (pathname === '/api/settings') {
       if (form.key && Object.prototype.hasOwnProperty.call(settings, form.key)) {
-        settings[form.key] = form.value;
+        settings[form.key] = form.key === 'syncMedia' ? (form.value === '1') : form.value;
       }
       return sendJson(res, 200, Object.assign({ type: 'settings' }, settings));
     }

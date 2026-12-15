@@ -27,17 +27,17 @@ assert(
   'sticky warnings must not auto-dismiss after 2000ms'
 );
 
-// 3. Verify startup sync failure still loads local decks while preserving sticky warning
+// 3. Verify offline-first startup & preserveWarning support in loadDecks
 assert(
   src.includes('function loadDecks(preserveWarning)'),
   'loadDecks must support preserveWarning'
 );
 assert(
-  src.includes('syncNow(function (ok) {') && src.includes('loadDecks(!ok);'),
-  'startup sync callback must pass !ok to loadDecks'
+  src.includes('if (status.collectionOpen) {\n        loadDecks(false);'),
+  'offline-first startup must load valid local collection immediately'
 );
 assert(
-  src.includes('if (!preserveWarning) {\n      warning(""); byId("status").innerHTML = "Connecting to AnkINK engine...";\n    }'),
+  src.includes('if (!preserveWarning) {\n      warning(""); byId("status").innerHTML = "Loading local decks...";\n    }'),
   'loadDecks must preserve sticky warning and status when preserveWarning is true'
 );
 

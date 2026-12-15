@@ -262,16 +262,14 @@ assert.match(backend, /fn review_activity\(&mut self\)/);
 assert.match(backend, /storage[\s\S]*\.db\(\)[\s\S]*FROM revlog/);
 assert.match(backend, /type NOT IN \(4,5\)/);
 
-// Deck navigation is local, and physical Undo remains available with no card.
+// Offline-first startup & close: local collection loads without blocking on network sync.
 assert.doesNotMatch(decks, /syncNow\(/);
 assert.match(decks, /loadDecks\(\)/);
 assert.doesNotMatch(loadDecks, /syncNow\(/);
-assert.match(startup, /syncNow\(function \(ok\)/);
-assert.ok(startup.indexOf('syncNow(function (ok)') < startup.indexOf('loadDecks(!ok);'));
+assert.doesNotMatch(startup, /syncNow\(/);
+assert.match(startup, /if \(status\.collectionOpen\)[\s\S]*loadDecks\(false\)/);
 assert.match(startup, /hide\(byId\("decks-view"\)\).*hide\(byId\("sync"\)\)/);
-assert.match(close, /"POST", "\/api\/sync"/);
-assert.match(close, /state\.syncInFlight = true;/);
-assert.ok(close.indexOf('"/api/sync"') < close.indexOf('"/api/quit"'));
+assert.doesNotMatch(close, /"POST", "\/api\/sync"/);
 assert.match(close, /"\/api\/quit", "", function \(\) \{ closeInterface\(\); \}/);
 assert.doesNotMatch(close, /setTimeout\(closeInterface/);
 assert.match(pageButtons, /pageButtonMode === "normal" && action === "forward"/);

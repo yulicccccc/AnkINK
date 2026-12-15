@@ -1,0 +1,17 @@
+{
+  "items": [
+    {
+      "name": "ALC Ink (Isolated Test Mode)",
+      "priority": 1,
+      "items": [
+        {
+          "name": "Launch Isolated Synthetic Test",
+          "priority": 1,
+          "action": "/mnt/us/extensions/AnkINK_Test/launch_test.sh",
+          "exitmenu": true,
+          "status": true
+        }
+      ]
+    }
+  ]
+}

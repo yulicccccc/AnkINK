@@ -9,6 +9,7 @@
   var busyReasons = {};
   var settingWrites = [], settingWriteInFlight = false, settingsDrainedCallback = null;
   var pendingReviews = 0;
+  var syncError = "";
   var aboutLogoTimer = null, aboutLogoReady = false, aboutLogoPending = false;
   var mathNodes = [], mathRepairTimer = null;
   var showAnswerControlTimer = null;
@@ -530,6 +531,10 @@
     saveSetting("reviewsSinceFullRefresh", String(value));
   }
   function updateSyncStatus() {
+    if (syncError) {
+      byId("status").innerHTML = "&#9888; Sync failed";
+      return;
+    }
     byId("status").innerHTML = pendingReviews > 0
       ? "&#9679; " + pendingReviews + " review" + (pendingReviews === 1 ? "" : "s") + " not synced"
       : "&#10003; Synced";
@@ -576,20 +581,27 @@
       request("POST", "/api/quit", "", function () { closeInterface(); }, 0);
     }, 0);
   }
-  function warning(message) {
+  function warning(message, sticky) {
+    var el = byId("warning");
     if (warningTimer !== null) {
       window.clearTimeout(warningTimer);
       warningTimer = null;
     }
-    byId("warning").innerHTML = "";
-    byId("warning").appendChild(document.createTextNode(message || ""));
+    el.innerHTML = "";
     if (message) {
-      show(byId("warning"));
-      warningTimer = window.setTimeout(function () {
-        warningTimer = null;
-        warning("");
-      }, 2000);
-    } else hide(byId("warning"));
+      el.appendChild(document.createTextNode(sticky ? message + " (Tap to dismiss)" : message));
+      el.onclick = sticky ? function () { warning(""); } : null;
+      show(el);
+      if (!sticky) {
+        warningTimer = window.setTimeout(function () {
+          warningTimer = null;
+          warning("");
+        }, 2000);
+      }
+    } else {
+      el.onclick = null;
+      hide(el);
+    }
   }
   function request(method, path, body, callback, retries) {
     var xhr = new XMLHttpRequest();
@@ -1174,18 +1186,20 @@
       if (!status.authenticated) {
         byId("status").innerHTML = "Sign in to AnkiWeb"; showLogin(); return;
       }
-      syncNow(function () {
+      syncNow(function (ok) {
         // A full-sync or sign-in prompt owns the screen; otherwise make the
         // locally available collection usable even if startup sync failed.
         if (byId("full-sync-panel").className.indexOf("hidden") >= 0 &&
             byId("auth-panel").className.indexOf("hidden") >= 0)
-          loadDecks();
+          loadDecks(!ok);
       });
     }, 12);
   }
-  function loadDecks() {
+  function loadDecks(preserveWarning) {
     setBusy("decks", true);
-    warning(""); byId("status").innerHTML = "Connecting to AnkINK engine...";
+    if (!preserveWarning) {
+      warning(""); byId("status").innerHTML = "Connecting to AnkINK engine...";
+    }
     request("GET", "/api/status", null, function (error, status) {
       if (error) { setBusy("decks", false); warning(error); byId("status").innerHTML = "Engine unavailable"; return; }
       if (!status.authenticated) {
@@ -1318,15 +1332,24 @@
     state.syncInFlight = true;
     setBusy("sync", true);
     state.operationEpoch += 1;
+    syncError = "";
     warning(""); byId("status").innerHTML = "Synchronizing with AnkiWeb...";
     request("POST", "/api/sync", "", function (error, result) {
       if (error || !result || result.type === "error") {
         var message = error || (result && result.message) || "Sync failed.";
         state.syncInFlight = false;
         setBusy("sync", false);
-        byId("status").innerHTML = "Sync unavailable";
-        if (message.indexOf("Sign in") >= 0) showLogin(); else warning(message);
-        updateSyncStatus(); if (done) done(false);
+        syncError = message;
+        if (message.indexOf("Sign in") >= 0) {
+          syncError = "";
+          byId("status").innerHTML = "Sign in to AnkiWeb";
+          showLogin();
+        } else {
+          warning(message, true);
+          updateSyncStatus();
+          if (done) done(false);
+          else if (byId("decks-view").className.indexOf("hidden") >= 0) loadDecks(true);
+        }
         return;
       }
       if (result.required === "full") {
@@ -1810,19 +1833,29 @@
     state.syncInFlight = true;
     setBusy("download", true);
     state.operationEpoch += 1;
+    syncError = "";
     hide(byId("full-sync-panel")); byId("status").innerHTML = "Downloading collection from AnkiWeb...";
     request("POST", "/api/sync/full-download", "", function (error, result) {
       state.syncInFlight = false;
       setBusy("download", false);
       if (error || !result || result.type === "error") {
-        warning(error || (result && result.message) || "Download failed.");
-        updateSyncStatus(); if (done) done(false); return;
+        var message = error || (result && result.message) || "Download failed.";
+        syncError = message;
+        warning(message, true);
+        updateSyncStatus();
+        if (done) done(false);
+        else loadDecks(true);
+        return;
       }
       if (result.statePersisted === false) {
-        warning("Download succeeded, but AnkINK could not save its local state.");
+        syncError = "Download succeeded, but AnkINK could not save its local state.";
+        warning(syncError, true);
         storePendingFromResult(result, pendingReviews);
-        if (done) done(false); return;
+        if (done) done(false);
+        else loadDecks(true);
+        return;
       }
+      syncError = "";
       storePendingFromResult(result, 0);
       if (done) done(true); else loadDecks();
     }, 0);

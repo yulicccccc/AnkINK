@@ -133,29 +133,8 @@ if [ "$ANKINK_STILL_RUNNING" = 1 ]; then
   exit 1
 fi
 
-mkdir -p "$ANKINK_DATA_DIR"
-chmod 700 "$ANKINK_DATA_DIR"
-mkdir -p "$ANKINK_COLLECTION_DIR"
-: > "$ANKINK_LOG"
-setsid "$ANKINK_LOADER" --library-path "$ANKINK_LIBRARY_PATH" \
-  "$ANKINK_DAEMON" \
-  --collection "$ANKINK_COLLECTION_DIR/collection.anki2" \
-  --assets "$ANKINK_ROOT/share/ankink" \
-  --data-dir "$ANKINK_DATA_DIR" \
-  --ca-bundle "$ANKINK_ROOT/etc/ca-certificates.crt" \
-  --port 9257 >> "$ANKINK_LOG" 2>&1 </dev/null &
-ANKINK_DAEMON_PID=$!
-echo "$ANKINK_DAEMON_PID" > "$ANKINK_PID_FILE"
-sleep 1
-if ! kill -0 "$ANKINK_DAEMON_PID" 2>/dev/null; then
-  echo "AnkINK daemon failed to start" >> "$ANKINK_LOG"
-  rm -f "$ANKINK_PID_FILE"
-  exit 1
-fi
-
-# A content-specific file URL prevents Mesquite/WebKit's process-global cache
-# from serving assets from an older installation. Reuse the cached directory
-# when unchanged and verify /var/local free headroom before staging new assets.
+# Stage Mesquite assets BEFORE launching ankinkd so a /var/local preflight or
+# copy failure never leaves an orphan daemon running.
 ANKINK_ASSET_ID=$(cksum "$ANKINK_ROOT/share/ankink/index.html" \
   "$ANKINK_ROOT/share/ankink/app.css" "$ANKINK_ROOT/share/ankink/app-settings.js" | \
   cksum | awk '{print $1}')
@@ -171,8 +150,12 @@ fi
 if [ "$ANKINK_CACHE_VALID" != 1 ]; then
   ANKINK_ASSET_KB=$(du -sk "$ANKINK_ROOT/share/ankink" 2>/dev/null | awk '{print $1}')
   ANKINK_AVAIL_KB=$(df -k /var/local 2>/dev/null | awk 'NR==2 {print $4}')
-  ANKINK_REQUIRED_KB=$(( ${ANKINK_ASSET_KB:-2048} + 10240 ))
-  if [ -n "$ANKINK_AVAIL_KB" ] && [ "$ANKINK_AVAIL_KB" -lt "$ANKINK_REQUIRED_KB" ]; then
+  if [ -z "$ANKINK_ASSET_KB" ] || [ -z "$ANKINK_AVAIL_KB" ]; then
+    echo "AnkINK refused to stage Mesquite assets: could not measure /var/local free space" >> "$ANKINK_LOG"
+    exit 1
+  fi
+  ANKINK_REQUIRED_KB=$(( ANKINK_ASSET_KB + 10240 ))
+  if [ "$ANKINK_AVAIL_KB" -lt "$ANKINK_REQUIRED_KB" ]; then
     echo "AnkINK refused to stage Mesquite assets: /var/local has ${ANKINK_AVAIL_KB}KB free (need ${ANKINK_REQUIRED_KB}KB)" >> "$ANKINK_LOG"
     exit 1
   fi
@@ -206,6 +189,26 @@ if [ "$ANKINK_CACHE_VALID" != 1 ]; then
   fi
   echo "$ANKINK_MESQUITE_DIR" > "$ANKINK_MESQUITE_CURRENT"
   rm -rf /var/local/mesquite/ankink
+fi
+
+mkdir -p "$ANKINK_DATA_DIR"
+chmod 700 "$ANKINK_DATA_DIR"
+mkdir -p "$ANKINK_COLLECTION_DIR"
+: > "$ANKINK_LOG"
+setsid "$ANKINK_LOADER" --library-path "$ANKINK_LIBRARY_PATH" \
+  "$ANKINK_DAEMON" \
+  --collection "$ANKINK_COLLECTION_DIR/collection.anki2" \
+  --assets "$ANKINK_ROOT/share/ankink" \
+  --data-dir "$ANKINK_DATA_DIR" \
+  --ca-bundle "$ANKINK_ROOT/etc/ca-certificates.crt" \
+  --port 9257 >> "$ANKINK_LOG" 2>&1 </dev/null &
+ANKINK_DAEMON_PID=$!
+echo "$ANKINK_DAEMON_PID" > "$ANKINK_PID_FILE"
+sleep 1
+if ! kill -0 "$ANKINK_DAEMON_PID" 2>/dev/null; then
+  echo "AnkINK daemon failed to start" >> "$ANKINK_LOG"
+  rm -f "$ANKINK_PID_FILE"
+  exit 1
 fi
 
 ANKINK_MESQUITE_COMMAND="/usr/bin/mesquite -l $ANKINK_APP_ID -c file://$ANKINK_MESQUITE_DIR/"

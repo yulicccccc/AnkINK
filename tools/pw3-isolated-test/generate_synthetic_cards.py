@@ -1,36 +1,49 @@
 #!/usr/bin/env python3
 """
-ALC Ink Phase 1.2B — Synthetic 18-Card Test Fixture Generator
+ALC Ink Phase 1.2B — Real Synthetic 18-Card Anki Collection Generator
 
-Generates a clean, self-contained synthetic deck JSON + tiny local PNG test
-image (and optional Anki-compatible SQLite fixture) covering all 9 PW3 e-ink
-validation categories:
-  1. English basic recall (3 cards)
-  2. Simplified Chinese basic recall (3 cards)
-  3. Mixed Chinese + English terminology (2 cards)
-  4. Long multi-paragraph answers / scrolling (2 cards)
-  5. Basic HTML/CSS formatting (2 cards)
-  6. Cloze deletion (2 cards)
-  7. Small local PNG image + missing-media placeholder (2 cards)
-  8. KaTeX inline & display math (1 card)
-  9. Representative ALC card structure without arbitrary JS (1 card)
+Uses the official Anki Python/Rust backend (`anki.collection.Collection`) to
+create a completely isolated, functional `collection.anki2` + `collection.media/`
+covering all 9 PW3 e-ink validation categories with real Basic and Cloze note types.
 
-Zero personal data, zero production credentials, zero network calls.
+Safety guarantees:
+  - Strictly writes ONLY to `tools/pw3-isolated-test/generated_synthetic/`
+  - NEVER opens, reads, or touches `%APPDATA%/Anki2` or any production profile
+  - Zero personal data, zero production credentials, zero network calls
 """
 
 import json
+import os
 import pathlib
+import shutil
 import struct
+import sys
 import zlib
 
 OUT_DIR = pathlib.Path(__file__).resolve().parent / "generated_synthetic"
+
+
+def ensure_anki_importable() -> None:
+    try:
+        import anki.collection  # noqa: F401
+        return
+    except ImportError:
+        pass
+    local_app = os.environ.get("LOCALAPPDATA", "")
+    candidates = [
+        pathlib.Path(local_app) / "Programs" / "Anki" / "app_packages",
+        pathlib.Path(local_app) / "Programs" / "Anki" / "app",
+    ]
+    for c in candidates:
+        if c.is_dir() and str(c) not in sys.path:
+            sys.path.insert(0, str(c))
 
 
 def make_tiny_png(width: int = 120, height: int = 48) -> bytes:
     """Create a valid high-contrast monochrome PNG without external libraries."""
     raw = bytearray()
     for y in range(height):
-        raw.append(0)  # filter type 0
+        raw.append(0)
         for x in range(width):
             border = x < 3 or x >= width - 3 or y < 3 or y >= height - 3
             stripe = ((x // 8) + (y // 8)) % 2 == 0 and 12 <= y < height - 12 and 12 <= x < width - 12
@@ -44,7 +57,7 @@ def make_tiny_png(width: int = 120, height: int = 48) -> bytes:
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(bytes(raw))) + chunk(b"IEND", b"")
 
 
-SYNTHETIC_CARDS = [
+BASIC_CARDS = [
     # 1. English basic recall (3)
     ("EN-1", "What is spaced repetition?", "Reviewing material at expanding intervals right before forgetting."),
     ("EN-2", "Why does e-ink preserve battery life?", "E-ink pixels hold state without power; energy is used mainly on screen refreshes."),
@@ -71,11 +84,6 @@ SYNTHETIC_CARDS = [
      "<table style='width:100%;border-collapse:collapse'><tr><th style='border:1px solid #000;padding:4px'>Partition</th><th style='border:1px solid #000;padding:4px'>Size</th></tr><tr><td style='border:1px solid #000;padding:4px'>/var/local</td><td style='border:1px solid #000;padding:4px'>60 MB</td></tr><tr><td style='border:1px solid #000;padding:4px'>/mnt/us</td><td style='border:1px solid #000;padding:4px'>3.0 GB</td></tr></table>"),
     ("CSS-2", "<span style='border:1px solid #000;padding:2px 6px'>BADGE</span> Verify monochrome contrast",
      "<blockquote style='border-left:4px solid #000;padding-left:10px'>High-contrast borders and typography remain legible without color.</blockquote>"),
-    # 6. Cloze deletion (2)
-    ("CLOZE-1", "ALC Ink stores credentials in <strong>[...]</strong> and collection data in <strong>/mnt/us/ankink/data</strong>.",
-     "ALC Ink stores credentials in <strong>/var/local/ankink</strong> and collection data in <strong>/mnt/us/ankink/data</strong>."),
-    ("CLOZE-2", "Kindle Paperwhite 3 runs the <strong>[...]</strong> Linux userspace ABI.",
-     "Kindle Paperwhite 3 runs the <strong>ARMEL (softfp)</strong> Linux userspace ABI."),
     # 7. Small local PNG image + missing-media placeholder (2)
     ("IMG-1", "Local PNG rendering check:<br><img src='alc_test_pattern.png' alt='Synthetic pattern'>",
      "The 120x48 monochrome PNG test pattern should render crisply above."),
@@ -90,20 +98,68 @@ SYNTHETIC_CARDS = [
      "<div class='alc-card'><div class='alc-badge'>ALC · ANSWER</div><p>Trusted client-side disclosure handlers prevent XSS against <code>127.0.0.1:9257</code> while keeping cards portable across Desktop and Kindle.</p></div>"),
 ]
 
+# 6. Real Anki Cloze deletion notes (2)
+CLOZE_CARDS = [
+    ("CLOZE-1",
+     "ALC Ink stores credentials in {{c1::/var/local/ankink}} and collection data in /mnt/us/ankink/data.",
+     "Storage separation protects the 60 MB /var/local partition on PW3."),
+    ("CLOZE-2",
+     "Kindle Paperwhite 3 runs the {{c1::ARMEL (softfp)}} Linux userspace ABI.",
+     "Firmware 5.16.2.1.1 uses ld-linux.so.3."),
+]
+
 
 def main() -> None:
+    if OUT_DIR.exists():
+        shutil.rmtree(OUT_DIR)
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    media_dir = OUT_DIR / "collection.media"
-    media_dir.mkdir(exist_ok=True)
-    (media_dir / "alc_test_pattern.png").write_bytes(make_tiny_png())
-    payload = [
-        {"id": idx + 1, "code": code, "front": front, "back": back}
-        for idx, (code, front, back) in enumerate(SYNTHETIC_CARDS)
-    ]
-    (OUT_DIR / "synthetic_18_cards.json").write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    db_path = OUT_DIR / "collection.anki2"
+
+    ensure_anki_importable()
+    from anki.collection import Collection
+
+    col = Collection(str(db_path))
+    try:
+        deck_id = col.decks.id("ALC Ink::Isolated PW3 Test")
+        basic_model = col.models.by_name("Basic")
+        cloze_model = col.models.by_name("Cloze")
+        assert basic_model is not None and cloze_model is not None
+
+        for code, front, back in BASIC_CARDS:
+            note = col.new_note(basic_model)
+            note["Front"] = front
+            note["Back"] = back
+            note.tags = ["alc-synthetic", code.lower()]
+            col.add_note(note, deck_id)
+
+        for code, text, extra in CLOZE_CARDS:
+            note = col.new_note(cloze_model)
+            note["Text"] = text
+            note["Back Extra"] = extra
+            note.tags = ["alc-synthetic", code.lower()]
+            col.add_note(note, deck_id)
+
+        media_dir = OUT_DIR / "collection.media"
+        media_dir.mkdir(exist_ok=True)
+        (media_dir / "alc_test_pattern.png").write_bytes(make_tiny_png())
+
+        counts = {
+            "notes": col.note_count(),
+            "cards": col.card_count(),
+            "revlog": col.db.scalar("SELECT COUNT(*) FROM revlog"),
+            "decks": [d.name for d in col.decks.all_names_and_ids()],
+        }
+        check = col.db.scalar("PRAGMA integrity_check")
+        assert check == "ok", f"PRAGMA integrity_check failed: {check}"
+    finally:
+        col.close()
+
+    (OUT_DIR / "manifest.json").write_text(
+        json.dumps(counts, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
-    print(f"Generated {len(payload)} synthetic cards + alc_test_pattern.png in {OUT_DIR}")
+    print("Generated real isolated Anki collection:", db_path)
+    print("Verified counts:", json.dumps(counts, ensure_ascii=False))
+    print("PRAGMA integrity_check: ok")
 
 
 if __name__ == "__main__":

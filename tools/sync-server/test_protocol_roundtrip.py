@@ -21,6 +21,7 @@ import time
 
 from anki.collection import Collection
 from anki.buildinfo import version as anki_version
+from anki.errors import NetworkError, SyncError
 from anki.scheduler_pb2 import CardAnswer
 
 
@@ -145,12 +146,14 @@ def main():
             col_a.add_note(n, did)
         assert col_a.card_count() == 10, f"Expected 10 cards, got {col_a.card_count()}"
 
-        # Wrong credentials test
+        # Wrong credentials test (must raise SyncError, never catch AssertionError!)
+        wrong_login_rejected = False
         try:
             col_a.sync_login(test_user, "wrong_password", endpoint)
-            raise AssertionError("Wrong password should have failed!")
-        except Exception as exc:
-            print(f"[PASS] 2. Wrong credentials rejected cleanly ({type(exc).__name__})")
+        except SyncError as exc:
+            wrong_login_rejected = True
+            print(f"[PASS] 2. Wrong credentials rejected cleanly (SyncError: {exc})")
+        assert wrong_login_rejected, "Wrong password should have raised SyncError!"
 
         # Valid login + test-only full upload
         auth_a = col_a.sync_login(test_user, test_pass, endpoint)
@@ -291,17 +294,19 @@ def main():
         assert check_integrity(kindle_db) == "ok"
         print("[PASS] 9. SQLite PRAGMA integrity_check = ok on both Desktop and Kindle collections")
 
-        # 10. Server offline error check
+        # 10. Server offline error check (must raise NetworkError/SyncError, never catch AssertionError!)
         proc.terminate()
         proc.wait(timeout=5)
         col_b = Collection(kindle_db)
+        offline_rejected = False
         try:
             col_b.sync_collection(auth_b, sync_media=False)
-            raise AssertionError("Offline server sync should have failed!")
-        except Exception as exc:
+        except (NetworkError, SyncError) as exc:
+            offline_rejected = True
             print(f"[PASS] 10. Unavailable server handled cleanly ({type(exc).__name__})")
         finally:
             col_b.close()
+        assert offline_rejected, "Offline server sync should have raised NetworkError!"
 
         print("ALL 10 OFFICIAL SYNC SERVER PROTOCOL ROUND-TRIP CHECKS PASSED")
     finally:

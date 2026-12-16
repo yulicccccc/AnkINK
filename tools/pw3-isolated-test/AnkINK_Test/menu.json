@@ -5,9 +5,16 @@
       "priority": 1,
       "items": [
         {
-          "name": "Launch Isolated Synthetic Test",
+          "name": "Launch Isolated Offline Test",
           "priority": 1,
           "action": "/mnt/us/extensions/AnkINK_Test/launch_test.sh",
+          "exitmenu": true,
+          "status": true
+        },
+        {
+          "name": "Launch Offline + Auto Issue #1 Trace",
+          "priority": 2,
+          "action": "/mnt/us/extensions/AnkINK_Test/launch_issue1_trace.sh",
           "exitmenu": true,
           "status": true
         }

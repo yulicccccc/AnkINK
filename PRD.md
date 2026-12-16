@@ -29,6 +29,10 @@ ALC Ink is a focused, reliable e-ink Anki reviewing client forked from AnkINK (`
    - Zero-open-handle check, per-file SHA-256 verification, SQLite integrity gate before deletion, no `rm -rf`, and strict credential isolation.
 4. **Upstream AnkINK Core Safety & Compatibility**
    - ES5-only Mesquite frontend (`assets/app-settings.js`), native KaTeX rendering in Rust backend, no `full upload` exposed, AGPL-3.0 + third-party notices preserved.
+5. **Phase 2.1 Reading Typography & `Aa` Panel Baseline (User-Verified on PW3, 2026-12-15)**
+   - Unified front/back base reading font size in Normalized mode with deterministic, drift-free `A+`/`A−` scaling and `Original` layout fallback.
+   - Persistent reading preferences (`cardFont`, `fontScale`, `cardLineHeight`, `cardMargin`, `cardLayoutMode`, `cardTextAlign`) in `state.conf`.
+   - Do not change the approved typography baseline or reset existing user reading preferences without explicit user approval.
 
 ## 4. Planned Features (Not Yet Implemented)
 

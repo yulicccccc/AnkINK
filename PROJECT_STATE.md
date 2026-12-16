@@ -1,7 +1,7 @@
 # PROJECT_STATE — ALC Ink
 
 - **Last Updated**: 2026-12-15
-- **Current Phase**: Phase 1.2B — Isolated PW3 Physical Device Validation (**CORE PASS**; at Phase 1.2C review gate awaiting Architect review)
+- **Current Phase**: Phase 2.2 — Anki Rendering Compatibility (**PW3 ISOLATED ACCEPTANCE PASSED**; transitioning to Phase 2.3 Daily-Use Readiness: Issue #1 + Safe Sync)
 - **Target Milestone**: `ALC Ink v0.1.0-alpha.1 — Stability Preview`
 - **Local Repository**: `~/dev/ALC-Ink` (independent personal dev directory outside cloud sync and USB)
 - **Upstream Baseline**: `nimamox/AnkINK` tag `v0.5.1` (`2d1f0f2f5d1df72bd30ab31316a9e238d32b466b`)
@@ -28,6 +28,17 @@
 - **Previous Builds**:
   - Run `49616349729` (`8d1c3a3`, Artifact `16917691680`) — ✅ `success`
   - Run `49611817532` (`4e4d462`, Artifact `16915072059`) — ✅ `success`
+
+## Phase 2.1 & 2.2 Physical PW3 Validation Results (2026-12-15 / 12-16)
+
+- **Phase 2.1 (`phase2/ux-prototype @ 3347140`, CI Run `49709094022`, Artifact `16957979737`)**:
+  - ✅ **LOCKED BASELINE**: User explicitly confirmed font size & `Aa` typography experience on physical PW3 (`"字号满意"`).
+- **Phase 2.2 (`phase2/ux-prototype @ 3800b3d`, CI Run `49715792630`, Artifact `16962460939`)**:
+  - ✅ **Directive cleanup**: `[[type:...]]`, `[anki:tts ...]`, and `[sound:...]` cleaned cleanly on PW3.
+  - ✅ **Progressive `<details>` collapse**: Confirmed collapsed by default and collapsible on legacy PW3 WebKit without arbitrary card JS.
+  - ✅ **`Aa` text alignment (`Original` / `Left` / `Center`)**: Confirmed usable on PW3.
+  - ℹ️ **Template finding**: `Antimoon-03deb` templates showed blank back side because those legacy templates hardcode `display: none` and rely on card `<script>` (blocked for security) to reveal the back; native JS-free ALC v0.6 / Grammar First / Workplace Mastery templates do not have this issue.
+  - ✅ **Production isolation**: Production `D:\ankink\data\collection.anki2` 100% unchanged; backups preserved at `pw3_pre_2_1_20261215` and `pw3_pre_2_2_20261215`.
 
 ## Phase 1.2B Physical PW3 Validation Results (2026-12-15)
 

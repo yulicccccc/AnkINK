@@ -314,4 +314,50 @@ function createHarness(apiHandler) {
 assert.match(cssSource, /\.warning\s*\{[^}]*position:\s*relative;/, '.warning must use position: relative');
 assert.doesNotMatch(cssSource, /\.warning\s*\{[^}]*position:\s*fixed;/, '.warning must not use position: fixed');
 
-console.log('Phase 1 behavioral regression tests passed (9/9 scenarios)');
+// --- Test 10: Login authenticates ONLY (no auto-sync) and displays active server ---
+{
+  const h = createHarness((method, path, body) => {
+    if (path === '/api/settings') return { body: { type: 'settings', pendingReviews: 0, syncMedia: false } };
+    if (path === '/api/status') return { body: { type: 'status', version: '0.5.1', collectionOpen: true, authenticated: false, syncServerType: 'none', syncEndpoint: '', pendingReviews: 0 } };
+    if (path === '/api/decks') return { body: { type: 'decks', decks: [{ id: 1, name: 'Deck A', cards: 1, new: 0, learning: 0, review: 1 }] } };
+    if (path === '/api/review-activity') return { body: { type: 'review-activity', days: [], todayCount: 0, streak: 0, total: 0 } };
+    if (method === 'POST' && path === '/api/auth/login') {
+      assert.match(body, /endpoint=http%3A%2F%2F127\.0\.0\.1%3A8080/);
+      return { body: { type: 'authenticated', username: 'u', syncServerType: 'custom', syncEndpoint: 'http://127.0.0.1:8080/' } };
+    }
+    return { body: { type: 'ok' } };
+  });
+  h.getEl('ankiweb-username').value = 'u';
+  h.getEl('ankiweb-password').value = 'p';
+  h.getEl('ankiweb-endpoint').value = 'http://127.0.0.1:8080';
+  h.getEl('auth-submit').onclick();
+  assert.equal(h.requests.filter((r) => r.path === '/api/auth/login').length, 1);
+  assert.equal(h.requests.filter((r) => r.path === '/api/sync').length, 0, 'Login must NOT auto-trigger /api/sync');
+  assert.match(h.getEl('warning').innerHTML, /Tap Sync when ready/);
+}
+
+// --- Test 11: Full-download required ALWAYS prompts confirmation even when !uploadAllowed ---
+{
+  const h = createHarness((method, path, body) => {
+    if (path === '/api/settings') return { body: { type: 'settings', pendingReviews: 3, syncMedia: false } };
+    if (path === '/api/status') return { body: { type: 'status', version: '0.5.1', collectionOpen: true, authenticated: true, syncServerType: 'custom', syncEndpoint: 'http://127.0.0.1:8080/', pendingReviews: 3 } };
+    if (path === '/api/decks') return { body: { type: 'decks', decks: [] } };
+    if (path === '/api/review-activity') return { body: { type: 'review-activity', days: [], todayCount: 0, streak: 0, total: 0 } };
+    if (method === 'POST' && path === '/api/sync') {
+      return { body: { type: 'sync', required: 'full', downloadAllowed: true, uploadAllowed: false } };
+    }
+    if (method === 'POST' && path === '/api/sync/full-download') {
+      assert.equal(body, 'confirm=1', 'Explicit full download must pass confirm=1');
+      return { body: { type: 'sync', required: 'none', fullDownload: true, pendingReviews: 0, statePersisted: true } };
+    }
+    return { body: { type: 'ok' } };
+  });
+  h.getEl('sync').onclick();
+  assert.equal(h.getEl('full-sync-panel').className.indexOf('hidden'), -1, 'Full-sync panel must appear even when uploadAllowed=false');
+  assert.equal(h.requests.filter((r) => r.path === '/api/sync/full-download').length, 0, 'Must NOT auto-download without explicit confirmation');
+  assert.match(h.getEl('full-sync-pending-warning').innerHTML, /3 unsynced local reviews/);
+  h.getEl('full-download').onclick();
+  assert.equal(h.requests.filter((r) => r.path === '/api/sync/full-download').length, 1);
+}
+
+console.log('Phase 1 behavioral regression tests passed (11/11 scenarios)');

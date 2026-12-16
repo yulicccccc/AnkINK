@@ -32,6 +32,7 @@ char *ankink_anki_set_host_key_with_endpoint(AnkinkAnkiBackend *backend,
                                              const char *host_key,
                                              const char *endpoint);
 char *ankink_anki_host_key(AnkinkAnkiBackend *backend);
+char *ankink_anki_sync_endpoint(AnkinkAnkiBackend *backend);
 char *ankink_anki_logout(AnkinkAnkiBackend *backend);
 char *ankink_anki_sync(AnkinkAnkiBackend *backend);
 char *ankink_anki_sync_media(AnkinkAnkiBackend *backend);

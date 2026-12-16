@@ -60,6 +60,8 @@ pub struct AnkinkAnkiBackend {
     pending: Option<PendingCard>,
     next_review_token: u64,
     sync_auth: Option<SyncAuth>,
+    configured_server_type: Option<String>,
+    configured_endpoint: Option<reqwest::Url>,
     runtime: tokio::runtime::Runtime,
     web_client: reqwest::Client,
 }
@@ -70,8 +72,26 @@ impl AnkinkAnkiBackend {
             .enable_all()
             .build()
             .map_err(|error| error.to_string())?;
+        let redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() >= 5 {
+                return attempt.error("Too many HTTP redirects");
+            }
+            if let Some(prev) = attempt.previous().last() {
+                let next = attempt.url();
+                if prev.scheme() == "https" && next.scheme() != "https" {
+                    return attempt.error("Refused HTTPS-to-HTTP redirect");
+                }
+                if prev.host_str() != next.host_str()
+                    || prev.port_or_known_default() != next.port_or_known_default()
+                {
+                    return attempt.error("Refused cross-origin HTTP redirect");
+                }
+            }
+            attempt.follow()
+        });
         let web_client = reqwest::Client::builder()
             .user_agent("AnkINK/0.3")
+            .redirect(redirect_policy)
             .build()
             .map_err(|error| error.to_string())?;
         Ok(Self {
@@ -80,6 +100,8 @@ impl AnkinkAnkiBackend {
             pending: None,
             next_review_token: 0,
             sync_auth: None,
+            configured_server_type: None,
+            configured_endpoint: None,
             runtime,
             web_client,
         })
@@ -360,11 +382,51 @@ impl AnkinkAnkiBackend {
         if !url.username().is_empty() || url.password().is_some() {
             return Err("Sync server URL must not embed credentials".to_owned());
         }
+        if url.query().is_some() {
+            return Err("Sync server URL must not include a query string".to_owned());
+        }
+        if url.fragment().is_some() {
+            return Err("Sync server URL must not include a fragment".to_owned());
+        }
         if !url.path().ends_with('/') {
             let path = format!("{}/", url.path());
             url.set_path(&path);
         }
         Ok(Some(url))
+    }
+
+    fn validate_redirect_endpoint(
+        configured: Option<&reqwest::Url>,
+        candidate_raw: &str,
+    ) -> Result<reqwest::Url, String> {
+        let candidate = Self::parse_sync_endpoint(Some(candidate_raw))?
+            .ok_or_else(|| "Empty sync redirect endpoint".to_owned())?;
+        match configured {
+            Some(orig) => {
+                if orig.scheme() == "https" && candidate.scheme() != "https" {
+                    return Err("Refused HTTPS-to-HTTP sync endpoint downgrade".to_owned());
+                }
+                if candidate.scheme() != orig.scheme()
+                    || candidate.host_str() != orig.host_str()
+                    || candidate.port_or_known_default() != orig.port_or_known_default()
+                {
+                    return Err(
+                        "Refused unapproved sync server redirect to different origin".to_owned(),
+                    );
+                }
+                Ok(candidate)
+            }
+            None => {
+                if candidate.scheme() != "https" {
+                    return Err("Refused non-HTTPS AnkiWeb redirect endpoint".to_owned());
+                }
+                let host = candidate.host_str().unwrap_or("");
+                if host != "ankiweb.net" && !host.ends_with(".ankiweb.net") {
+                    return Err("Refused unapproved AnkiWeb redirect host".to_owned());
+                }
+                Ok(candidate)
+            }
+        }
     }
 
     fn login(&mut self, username: &str, password: &str, endpoint: Option<&str>) -> Result<Value, String> {
@@ -379,12 +441,31 @@ impl AnkinkAnkiBackend {
                 self.web_client.clone(),
             ))
             .map_err(|error| error.to_string())?;
-        if auth.endpoint.is_none() && parsed_endpoint.is_some() {
-            auth.endpoint = parsed_endpoint;
+        if let Some(returned) = auth.endpoint.as_ref() {
+            let validated =
+                Self::validate_redirect_endpoint(parsed_endpoint.as_ref(), returned.as_str())?;
+            auth.endpoint = Some(validated);
+        } else if parsed_endpoint.is_some() {
+            auth.endpoint = parsed_endpoint.clone();
         }
-        let active_endpoint = auth.endpoint.as_ref().map(|u| u.as_str().to_owned()).unwrap_or_default();
+        let server_type = if parsed_endpoint.is_some() { "custom" } else { "ankiweb" };
+        let canonical_endpoint = if server_type == "custom" {
+            auth.endpoint
+                .as_ref()
+                .map(|u| u.as_str().to_owned())
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        self.configured_server_type = Some(server_type.to_owned());
+        self.configured_endpoint = parsed_endpoint;
         self.sync_auth = Some(auth);
-        Ok(json!({"type": "authenticated", "username": username, "syncEndpoint": active_endpoint}))
+        Ok(json!({
+            "type": "authenticated",
+            "username": username,
+            "syncServerType": server_type,
+            "syncEndpoint": canonical_endpoint
+        }))
     }
 
     fn set_host_key(&mut self, host_key: &str, endpoint: Option<&str>) -> Result<Value, String> {
@@ -392,17 +473,29 @@ impl AnkinkAnkiBackend {
             return Err("Host key is empty".to_owned());
         }
         let parsed_endpoint = Self::parse_sync_endpoint(endpoint)?;
-        let active_endpoint = parsed_endpoint.as_ref().map(|u| u.as_str().to_owned()).unwrap_or_default();
+        let server_type = if parsed_endpoint.is_some() { "custom" } else { "ankiweb" };
+        let canonical_endpoint = parsed_endpoint
+            .as_ref()
+            .map(|u| u.as_str().to_owned())
+            .unwrap_or_default();
+        self.configured_server_type = Some(server_type.to_owned());
+        self.configured_endpoint = parsed_endpoint.clone();
         self.sync_auth = Some(SyncAuth {
             hkey: host_key.to_owned(),
             endpoint: parsed_endpoint,
             io_timeout_secs: Some(120),
         });
-        Ok(json!({"type": "authenticated", "syncEndpoint": active_endpoint}))
+        Ok(json!({
+            "type": "authenticated",
+            "syncServerType": server_type,
+            "syncEndpoint": canonical_endpoint
+        }))
     }
 
     fn logout(&mut self) -> Result<Value, String> {
         self.sync_auth = None;
+        self.configured_server_type = None;
+        self.configured_endpoint = None;
         Ok(json!({"type": "signed-out"}))
     }
 
@@ -410,7 +503,7 @@ impl AnkinkAnkiBackend {
         let auth = self
             .sync_auth
             .clone()
-            .ok_or_else(|| "Sign in to AnkiWeb first".to_owned())?;
+            .ok_or_else(|| "Sign in to sync server first".to_owned())?;
         let web_client = self.web_client.clone();
         let runtime = &self.runtime;
         let collection = self
@@ -422,10 +515,10 @@ impl AnkinkAnkiBackend {
             .map_err(|error| error.to_string())?;
         self.pending = None;
         if let Some(endpoint) = &output.new_endpoint {
-            let endpoint = reqwest::Url::parse(endpoint)
-                .map_err(|error| format!("Invalid sync endpoint: {error}"))?;
+            let validated =
+                Self::validate_redirect_endpoint(self.configured_endpoint.as_ref(), endpoint)?;
             if let Some(auth) = &mut self.sync_auth {
-                auth.endpoint = Some(endpoint);
+                auth.endpoint = Some(validated);
             }
         }
         let (required, upload_ok, download_ok) = match output.required {
@@ -700,6 +793,25 @@ pub extern "C" fn ankink_anki_host_key(
 }
 
 #[no_mangle]
+pub extern "C" fn ankink_anki_sync_endpoint(
+    backend: *mut AnkinkAnkiBackend,
+) -> *mut c_char {
+    if backend.is_null() {
+        return ptr::null_mut();
+    }
+    let backend = unsafe { &mut *backend };
+    let endpoint = match (&backend.configured_server_type, &backend.sync_auth) {
+        (Some(kind), Some(auth)) if kind == "custom" => auth
+            .endpoint
+            .as_ref()
+            .map(|u| u.as_str().to_owned())
+            .unwrap_or_default(),
+        _ => String::new(),
+    };
+    CString::new(endpoint).unwrap().into_raw()
+}
+
+#[no_mangle]
 pub extern "C" fn ankink_anki_logout(backend: *mut AnkinkAnkiBackend) -> *mut c_char {
     ffi_json(backend, AnkinkAnkiBackend::logout)
 }
@@ -733,4 +845,33 @@ pub unsafe extern "C" fn ankink_anki_string_free(value: *mut c_char) {
 #[no_mangle]
 pub extern "C" fn ankink_anki_null() -> *mut c_char {
     ptr::null_mut()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AnkinkAnkiBackend;
+
+    #[test]
+    fn parse_sync_endpoint_rejects_unsafe_urls() {
+        assert!(AnkinkAnkiBackend::parse_sync_endpoint(None).unwrap().is_none());
+        assert!(AnkinkAnkiBackend::parse_sync_endpoint(Some("   ")).unwrap().is_none());
+        assert!(AnkinkAnkiBackend::parse_sync_endpoint(Some("ftp://example.com")).is_err());
+        assert!(AnkinkAnkiBackend::parse_sync_endpoint(Some("http://user:pass@127.0.0.1:8080/")).is_err());
+        assert!(AnkinkAnkiBackend::parse_sync_endpoint(Some("http://127.0.0.1:8080/?a=1")).is_err());
+        assert!(AnkinkAnkiBackend::parse_sync_endpoint(Some("http://127.0.0.1:8080/#frag")).is_err());
+        let ok = AnkinkAnkiBackend::parse_sync_endpoint(Some("http://127.0.0.1:8080")).unwrap().unwrap();
+        assert_eq!(ok.as_str(), "http://127.0.0.1:8080/");
+    }
+
+    #[test]
+    fn validate_redirect_blocks_cross_origin_and_downgrade() {
+        let custom_https = AnkinkAnkiBackend::parse_sync_endpoint(Some("https://sync.local:8443/")).unwrap();
+        assert!(AnkinkAnkiBackend::validate_redirect_endpoint(custom_https.as_ref(), "http://sync.local:8443/").is_err());
+        assert!(AnkinkAnkiBackend::validate_redirect_endpoint(custom_https.as_ref(), "https://evil.local:8443/").is_err());
+        assert!(AnkinkAnkiBackend::validate_redirect_endpoint(custom_https.as_ref(), "https://sync.local:8443/v2/").is_ok());
+
+        assert!(AnkinkAnkiBackend::validate_redirect_endpoint(None, "https://sync21.ankiweb.net/").is_ok());
+        assert!(AnkinkAnkiBackend::validate_redirect_endpoint(None, "http://sync21.ankiweb.net/").is_err());
+        assert!(AnkinkAnkiBackend::validate_redirect_endpoint(None, "https://evil.example.com/").is_err());
+    }
 }

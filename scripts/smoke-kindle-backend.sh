@@ -14,52 +14,182 @@ ANKINK_ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 kindle_abi_configure "$KINDLE_ABI"
 
 case "$KINDLE_ABI" in
-  armel) PORT=19257 ;;
-  armhf) PORT=19258 ;;
+  armel) PORT=19257; STUB_PORT=19267 ;;
+  armhf) PORT=19258; STUB_PORT=19268 ;;
 esac
 
 SMOKE_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/ankink-$KINDLE_ABI-smoke.XXXXXX")
 SMOKE_LOG="$SMOKE_ROOT/ankinkd.log"
 SMOKE_PID=
+STUB_PID=
 mkdir -p "$SMOKE_ROOT/data"
-cleanup() {
+
+stop_daemon() {
   if [ -n "$SMOKE_PID" ] && kill -0 "$SMOKE_PID" 2>/dev/null; then
     kill -TERM "$SMOKE_PID" 2>/dev/null || true
     wait "$SMOKE_PID" 2>/dev/null || true
+  fi
+  SMOKE_PID=
+}
+
+cleanup() {
+  stop_daemon
+  if [ -n "$STUB_PID" ] && kill -0 "$STUB_PID" 2>/dev/null; then
+    kill -TERM "$STUB_PID" 2>/dev/null || true
+    wait "$STUB_PID" 2>/dev/null || true
   fi
   rm -rf "$SMOKE_ROOT"
 }
 trap cleanup EXIT HUP INT TERM
 
-qemu-arm -r 3.0.35 "$RUNTIME/lib/$KINDLE_LOADER" \
-  --library-path "$RUNTIME/lib" "$RUNTIME/bin/ankinkd" \
-  --simulator \
-  --collection "$SMOKE_ROOT/collection.anki2" \
-  --assets "$ASSETS" \
-  --simulator-assets "$ANKINK_ROOT/simulator" \
-  --data-dir "$SMOKE_ROOT/data" \
-  --ca-bundle "$RUNTIME/etc/ca-certificates.crt" \
-  --port "$PORT" >"$SMOKE_LOG" 2>&1 &
-SMOKE_PID=$!
+start_and_wait() {
+  : > "$SMOKE_LOG"
+  qemu-arm -r 3.0.35 "$RUNTIME/lib/$KINDLE_LOADER" \
+    --library-path "$RUNTIME/lib" "$RUNTIME/bin/ankinkd" \
+    --simulator \
+    --collection "$SMOKE_ROOT/collection.anki2" \
+    --assets "$ASSETS" \
+    --simulator-assets "$ANKINK_ROOT/simulator" \
+    --data-dir "$SMOKE_ROOT/data" \
+    --ca-bundle "$RUNTIME/etc/ca-certificates.crt" \
+    --port "$PORT" >"$SMOKE_LOG" 2>&1 &
+  SMOKE_PID=$!
 
-ATTEMPT=0
-while [ "$ATTEMPT" -lt 120 ]; do
-  if curl -fs "http://127.0.0.1:$PORT/api/status" |
-     grep -q '"type":"status"'; then
-    kill -TERM "$SMOKE_PID" 2>/dev/null || true
-    wait "$SMOKE_PID" 2>/dev/null || true
-    SMOKE_PID=
-    echo "Started $KINDLE_ABI Rust/C++ backend and reached /api/status under QEMU."
-    exit 0
-  fi
-  if ! kill -0 "$SMOKE_PID" 2>/dev/null; then
-    cat "$SMOKE_LOG" >&2
-    exit 1
-  fi
-  ATTEMPT=$((ATTEMPT + 1))
-  sleep 0.25
-done
+  ATTEMPT=0
+  while [ "$ATTEMPT" -lt 120 ]; do
+    if curl -fs "http://127.0.0.1:$PORT/api/status" | grep -q '"type":"status"'; then
+      return 0
+    fi
+    if ! kill -0 "$SMOKE_PID" 2>/dev/null; then
+      cat "$SMOKE_LOG" >&2
+      exit 1
+    fi
+    ATTEMPT=$((ATTEMPT + 1))
+    sleep 0.25
+  done
+  cat "$SMOKE_LOG" >&2
+  echo "$KINDLE_ABI backend did not become ready under QEMU" >&2
+  exit 1
+}
 
-cat "$SMOKE_LOG" >&2
-echo "$KINDLE_ABI backend did not become ready under QEMU" >&2
-exit 1
+# 1. Legacy host-key without auth-v1.conf MUST fail closed (never fall back to AnkiWeb or auto-migrate)
+printf 'legacy_secret_key\n' > "$SMOKE_ROOT/data/host-key"
+chmod 600 "$SMOKE_ROOT/data/host-key"
+start_and_wait
+STATUS_JSON=$(curl -fs "http://127.0.0.1:$PORT/api/status")
+printf '%s\n' "$STATUS_JSON" | grep -q '"authenticated":false'
+printf '%s\n' "$STATUS_JSON" | grep -q '"syncServerType":"none"'
+test -f "$SMOKE_ROOT/data/host-key"
+stop_daemon
+echo "[QEMU-AUTH 1/6] Legacy host-key fail-closed (no AnkiWeb fallback, file preserved): PASS"
+
+# 2. Malformed/incomplete auth-v1.conf (custom server missing endpoint) MUST fail closed
+cat > "$SMOKE_ROOT/data/auth-v1.conf" <<'EOF'
+version=1
+server_type=custom
+endpoint=
+host_key=broken_custom_key
+EOF
+chmod 600 "$SMOKE_ROOT/data/auth-v1.conf"
+start_and_wait
+STATUS_JSON=$(curl -fs "http://127.0.0.1:$PORT/api/status")
+printf '%s\n' "$STATUS_JSON" | grep -q '"authenticated":false'
+printf '%s\n' "$STATUS_JSON" | grep -q '"syncServerType":"none"'
+stop_daemon
+echo "[QEMU-AUTH 2/6] Malformed/incomplete auth-v1.conf fail-closed: PASS"
+
+# 3. Valid custom auth-v1.conf restores & canonicalizes trailing slash; unsafe login URLs rejected
+cat > "$SMOKE_ROOT/data/auth-v1.conf" <<EOF
+version=1
+server_type=custom
+endpoint=http://127.0.0.1:$STUB_PORT
+host_key=restored_test_hkey
+EOF
+chmod 600 "$SMOKE_ROOT/data/auth-v1.conf"
+start_and_wait
+STATUS_JSON=$(curl -fs "http://127.0.0.1:$PORT/api/status")
+printf '%s\n' "$STATUS_JSON" | grep -q '"authenticated":true'
+printf '%s\n' "$STATUS_JSON" | grep -q '"syncServerType":"custom"'
+printf '%s\n' "$STATUS_JSON" | grep -q "\"syncEndpoint\":\"http://127.0.0.1:$STUB_PORT/\""
+
+BAD_CREDS_URL=$(curl -fs -X POST "http://127.0.0.1:$PORT/api/auth/login" \
+  -d "username=u&password=p&endpoint=http%3A%2F%2Fuser%3Apass%40127.0.0.1%3A8080%2F")
+printf '%s\n' "$BAD_CREDS_URL" | grep -q '"type":"error"'
+BAD_QUERY_URL=$(curl -fs -X POST "http://127.0.0.1:$PORT/api/auth/login" \
+  -d "username=u&password=p&endpoint=http%3A%2F%2F127.0.0.1%3A8080%2F%3Fq%3D1")
+printf '%s\n' "$BAD_QUERY_URL" | grep -q '"type":"error"'
+echo "[QEMU-AUTH 3/6] Custom auth-v1.conf restart recovery + unsafe URL rejection: PASS"
+
+# 4. Logout removes persistent authentication and resets runtime state
+LOGOUT_JSON=$(curl -fs -X POST "http://127.0.0.1:$PORT/api/auth/logout" -d "")
+printf '%s\n' "$LOGOUT_JSON" | grep -q '"type":"signed-out"'
+test ! -e "$SMOKE_ROOT/data/auth-v1.conf"
+test ! -e "$SMOKE_ROOT/data/host-key"
+STATUS_JSON=$(curl -fs "http://127.0.0.1:$PORT/api/status")
+printf '%s\n' "$STATUS_JSON" | grep -q '"authenticated":false'
+printf '%s\n' "$STATUS_JSON" | grep -q '"syncServerType":"none"'
+echo "[QEMU-AUTH 4/6] Logout removes persistent auth & resets status: PASS"
+
+# 5, 6 & 7. Persistence failure disables auth in-memory; atomic 0600 write succeeds; cross-origin HTTP 307 redirect refused
+if command -v python3 >/dev/null 2>&1; then
+  REDIR_PORT=$((STUB_PORT + 10))
+  python3 - "$STUB_PORT" "$REDIR_PORT" <<'PY' &
+import socket, sys, threading
+port = int(sys.argv[1])
+redir_port = int(sys.argv[2])
+payload = bytes.fromhex("28b52ffd0058910100") + b'{"key":"26aef033203fc3655de5620300a76ee0e2081444"}'
+ok_resp = (
+    f"HTTP/1.1 200 OK\r\nanki-original-size: 50\r\nContent-Length: {len(payload)}\r\nConnection: close\r\n\r\n"
+).encode("ascii") + payload
+redir_resp = (
+    "HTTP/1.1 307 Temporary Redirect\r\nLocation: http://evil.invalid:9999/sync/hostKey\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+).encode("ascii")
+
+def serve(bind_port, response_bytes):
+    ls = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    ls.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    ls.bind(("127.0.0.1", bind_port))
+    ls.listen(8)
+    while True:
+        c, _ = ls.accept()
+        _ = c.recv(65536)
+        c.sendall(response_bytes)
+        c.close()
+
+threading.Thread(target=serve, args=(port, ok_resp), daemon=True).start()
+serve(redir_port, redir_resp)
+PY
+  STUB_PID=$!
+  sleep 0.5
+
+  # Fault injection: directory at auth-v1.conf forces atomic rename() EISDIR even as root
+  mkdir "$SMOKE_ROOT/data/auth-v1.conf"
+  FAIL_LOGIN=$(curl -fs -X POST "http://127.0.0.1:$PORT/api/auth/login" \
+    -d "username=u&password=p&endpoint=http%3A%2F%2F127.0.0.1%3A$STUB_PORT")
+  printf '%s\n' "$FAIL_LOGIN" | grep -q '"type":"error"'
+  STATUS_AFTER_FAIL=$(curl -fs "http://127.0.0.1:$PORT/api/status")
+  printf '%s\n' "$STATUS_AFTER_FAIL" | grep -q '"authenticated":false'
+  echo "[QEMU-AUTH 5/7] Persistence failure (EISDIR) clears in-memory auth & blocks sync: PASS"
+
+  rmdir "$SMOKE_ROOT/data/auth-v1.conf"
+  OK_LOGIN=$(curl -fs -X POST "http://127.0.0.1:$PORT/api/auth/login" \
+    -d "username=u&password=p&endpoint=http%3A%2F%2F127.0.0.1%3A$STUB_PORT")
+  printf '%s\n' "$OK_LOGIN" | grep -q '"type":"authenticated"'
+  test -f "$SMOKE_ROOT/data/auth-v1.conf"
+  PERM=$(stat -c '%a' "$SMOKE_ROOT/data/auth-v1.conf")
+  test "$PERM" = "600"
+  grep -Fx "version=1" "$SMOKE_ROOT/data/auth-v1.conf" >/dev/null
+  grep -Fx "server_type=custom" "$SMOKE_ROOT/data/auth-v1.conf" >/dev/null
+  grep -Fx "endpoint=http://127.0.0.1:$STUB_PORT/" "$SMOKE_ROOT/data/auth-v1.conf" >/dev/null
+  STATUS_AFTER_OK=$(curl -fs "http://127.0.0.1:$PORT/api/status")
+  printf '%s\n' "$STATUS_AFTER_OK" | grep -q '"authenticated":true'
+  echo "[QEMU-AUTH 6/7] Atomic auth-v1.conf created with 0600 mode & canonical endpoint: PASS"
+
+  REDIR_LOGIN=$(curl -fs -X POST "http://127.0.0.1:$PORT/api/auth/login" \
+    -d "username=u&password=p&endpoint=http%3A%2F%2F127.0.0.1%3A$REDIR_PORT")
+  printf '%s\n' "$REDIR_LOGIN" | grep -q '"type":"error"'
+  echo "[QEMU-AUTH 7/7] Cross-origin HTTP 307 redirect refused by reqwest policy: PASS"
+fi
+
+stop_daemon
+echo "Started $KINDLE_ABI Rust/C++ backend, verified /api/status, and passed QEMU auth safety checks."

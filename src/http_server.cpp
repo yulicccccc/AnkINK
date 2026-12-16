@@ -46,7 +46,7 @@ std::string redact_diagnostic_text(const std::string &raw) {
     out.push_back((c == '\n' || c == '\r' || c == '\t') ? ' ' : c);
   }
   const char *sensitive_keys[] = {
-      "hkey=", "host-key=", "password=", "token=", "Authorization:", "Bearer ",
+      "hkey=", "host-key=", "host_key=", "password=", "token=", "Authorization:", "Bearer ",
       "Cookie:", "Set-Cookie:", "http://", "https://"};
   for (const char *key : sensitive_keys) {
     std::size_t pos = out.find(key);
@@ -419,6 +419,7 @@ void HttpServer::handle_client(int client) noexcept {
         return std::string(R"({"type":"status","version":")") + ANKINK_VERSION +
           R"(","collectionOpen":)" + (collection_.is_open() ? "true" : "false") +
           R"(,"authenticated":)" + (collection_.is_authenticated() ? "true" : "false") +
+          R"(,"syncServerType":)" + json_string(collection_.sync_server_type()) +
           R"(,"syncEndpoint":)" + json_string(collection_.sync_endpoint()) +
           R"(,"collection":)" + json_string(options_.collection_path) +
           R"(,"pendingReviews":)" + std::to_string(app_state_.pending_reviews()) +
@@ -608,7 +609,13 @@ void HttpServer::handle_client(int client) noexcept {
     } else if (request.method == "POST" && request.target == "/api/sync/full-download") {
       const std::uint64_t op_id = ++sync_operation_seq;
       const auto started = std::chrono::steady_clock::now();
-      const std::string body = collection_call([this, op_id, started] {
+      const bool confirmed = form_value(request.body, "confirm") == "1";
+      const std::string body = collection_call([this, op_id, started, confirmed] {
+        if (app_state_.pending_reviews() > 0 && !confirmed) {
+          return with_app_state(
+              R"({"type":"error","stage":"preflight","category":"confirmation","message":"Full download requires explicit confirmation when unsynced local reviews exist."})",
+              app_state_.pending_reviews(), true);
+        }
         std::string preflight_error;
         if (!options_.simulator &&
             (!check_storage_preflight(options_.data_dir, 10, "system data partition", preflight_error) ||

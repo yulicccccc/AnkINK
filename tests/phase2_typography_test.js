@@ -298,7 +298,7 @@ function runHarness(initialSettings) {
   assert.equal(h.helpers.answerOnly('Q<hr id="answer">A', 'Q'), 'A');
 }
 
-// 9: Custom self-hosted sync server endpoint is sent on /api/auth/login
+// 9: Custom self-hosted sync server endpoint is sent on /api/auth/login (without auto-sync)
 {
   const h = runHarness({});
   h.getEl('ankiweb-username').value = 'testuser';
@@ -306,9 +306,57 @@ function runHarness(initialSettings) {
   h.getEl('ankiweb-endpoint').value = 'http://127.0.0.1:8080/';
   h.getEl('auth-submit').onclick();
   assert(
-    h.requests.some((r) => r.path === '/api/auth/login' && r.body.includes('endpoint=http%3A%2F%2F127.0.0.1%3A8080%2F')),
+    h.requests.some((r) => r.path === '/api/auth/login' && r.body.includes('endpoint=http%3A%2F%2F127.0\.0\.1%3A8080%2F')),
     'Login must forward custom sync server endpoint when provided'
+  );
+  assert.equal(
+    h.requests.filter((r) => r.path === '/api/sync').length,
+    0,
+    'Login must NOT auto-sync'
   );
 }
 
-console.log('Phase 2.1 + 2.2 + 2.3 typography, DOM directives, details & syncEndpoint tests passed (9/9 suites)');
+// 10: Rendering boundary cases (DAILY-007: TTS with IMG/KaTeX, nested <details>, FrontSide edge cases)
+{
+  const h = runHarness({});
+
+  // 10a: TTS block adjacent to IMG & KaTeX preserves IMG and KaTeX untouched while stripping spoken text
+  const root = makeNode('DIV');
+  root.appendChild(makeNode('#text', '[anki:tts lang=en_US]SPOKEN_ONLY[/anki:tts]'));
+  const img = makeNode('IMG');
+  img.setAttribute('src', 'diagram.png');
+  root.appendChild(img);
+  const katex = makeNode('SPAN');
+  katex.className = 'katex';
+  katex.appendChild(makeNode('#text', '[sound:not_directive_inside_math] x^2'));
+  root.appendChild(katex);
+  h.helpers.transformAnkiDirectivesInDom(root, true);
+  assert.equal(root.getElementsByTagName('IMG').length, 1, 'IMG must survive directive transform');
+  assert.doesNotMatch(collectText(root), /SPOKEN_ONLY/, 'Spoken TTS text must be stripped');
+  assert.doesNotMatch(collectText(root), /Audio unavailable on PW3/, 'Card with IMG must NOT be marked audio-only');
+  assert.match(collectText(katex), /\[sound:not_directive_inside_math\] x\^2/, 'KaTeX subtree must never be altered');
+
+  // 10b: Nested <details> both start collapsed and toggle independently
+  const outer = makeNode('DETAILS');
+  const outerSum = makeNode('SUMMARY'); outerSum.appendChild(makeNode('#text', 'Outer Hint'));
+  const inner = makeNode('DETAILS');
+  const innerSum = makeNode('SUMMARY'); innerSum.appendChild(makeNode('#text', 'Inner Hint'));
+  const innerBody = makeNode('DIV'); innerBody.appendChild(makeNode('#text', 'Deep answer'));
+  inner.appendChild(innerSum); inner.appendChild(innerBody);
+  outer.appendChild(outerSum); outer.appendChild(inner);
+  const detWrap = makeNode('DIV'); detWrap.appendChild(outer);
+  h.helpers.initDetailsFallback(detWrap);
+  assert.match(outer.className, /\balc-details-collapsed\b/);
+  assert.match(inner.className, /\balc-details-collapsed\b/);
+  outerSum.onclick();
+  assert.doesNotMatch(outer.className, /\balc-details-collapsed\b/, 'Outer expands');
+  assert.match(inner.className, /\balc-details-collapsed\b/, 'Inner stays collapsed until tapped');
+  innerSum.onclick();
+  assert.doesNotMatch(inner.className, /\balc-details-collapsed\b/, 'Inner expands independently');
+
+  // 10c: FrontSide dedup preserves back when front is empty or does not match prefix
+  assert.equal(h.helpers.answerOnly('<div>Answer Only</div>', ''), '<div>Answer Only</div>');
+  assert.equal(h.helpers.answerOnly('<div>Different Front</div><div>Back</div>', '<div>Original Front</div>'), '<div>Different Front</div><div>Back</div>');
+}
+
+console.log('Phase 2.1 + 2.2 + 2.3 typography, DOM directives, details & syncEndpoint tests passed (10/10 suites)');

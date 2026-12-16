@@ -34,8 +34,8 @@ ALC Ink is a focused, reliable e-ink Anki reviewing client forked from AnkINK (`
    - Persistent reading preferences (`cardFont`, `fontScale`, `cardLineHeight`, `cardMargin`, `cardLayoutMode`, `cardTextAlign`) in `state.conf`.
    - Do not change the approved typography baseline or reset existing user reading preferences without explicit user approval.
 
-## 4. Planned Features (Not Yet Implemented)
+## 4. Planned & In-Progress Features
 
-- Phase 1: Sanitized sync error logging in `ankinkd.log`, decoupled optional media sync, `/mnt/us` storage preflight, clean SQLite WAL shutdown, GitHub Actions ARMEL build.
-- Phase 2: Trusted client-side ALC progressive hints (no arbitrary card JS), audio-dependent card detection with session-only skip (no FSRS/global state mutation).
-- Phase 3: Custom / self-hosted Anki sync server endpoint configuration.
+- Phase 1 (Completed on `phase1/stability`): Sanitized sync error logging in `ankinkd.log`, decoupled optional media sync, `/mnt/us` storage preflight, clean SQLite WAL shutdown, GitHub Actions ARMEL build.
+- Phase 2.1 & 2.2 (Accepted on PW3, `phase2.2-accepted`): Unified front/back reading typography, Kindle-style `Aa` panel, safe DOM directive cleanup (`[anki:tts]`, `[[type:...]]`, `[sound:...]`), legacy WebKit `<details>` progressive hints, and audio-only card notice.
+- Phase 2.3 (In Progress on `phase2/daily-use-readiness`): Official self-hosted Anki sync server integration with atomic `auth-v1.conf` server-bound credentials, explicit login/sync separation, and `Issue #1` post-exit native Kindle reader lifecycle investigation & fix.

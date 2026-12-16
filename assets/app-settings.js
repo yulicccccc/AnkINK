@@ -15,6 +15,9 @@
   var mediaSyncError = "";
   var syncMediaEnabled = false;
   var mediaSyncInFlight = false;
+  var syncAuthenticated = false;
+  var activeSyncServerType = "none";
+  var activeSyncEndpoint = "";
   var cardLineHeight = "normal";
   var cardMargin = "medium";
   var cardLayoutMode = "normalized";
@@ -1224,6 +1227,30 @@
       show(byId("sync"));
     }, 12);
   }
+  function formatSyncServerLabel() {
+    if (!syncAuthenticated || activeSyncServerType === "none") return "Not signed in (offline only)";
+    if (activeSyncServerType === "custom" && activeSyncEndpoint) return "Custom (" + activeSyncEndpoint + ")";
+    return "AnkiWeb (https://sync.ankiweb.net/)";
+  }
+  function updateSyncServerUI() {
+    var serverEl = byId("settings-sync-server");
+    var logoutBtn = byId("settings-logout");
+    if (serverEl) {
+      clear(serverEl);
+      serverEl.appendChild(document.createTextNode(formatSyncServerLabel()));
+    }
+    if (logoutBtn) {
+      logoutBtn.innerHTML = syncAuthenticated ? "Sign out" : "Sign in / Sync server";
+    }
+  }
+  function updateAuthFromStatus(status) {
+    if (!status) return;
+    syncAuthenticated = status.authenticated === true;
+    if (status.syncServerType) activeSyncServerType = status.syncServerType;
+    else activeSyncServerType = syncAuthenticated ? (status.syncEndpoint ? "custom" : "ankiweb") : "none";
+    activeSyncEndpoint = status.syncEndpoint || "";
+    updateSyncServerUI();
+  }
   function loadDecks(preserveWarning) {
     setBusy("decks", true);
     if (!preserveWarning) {
@@ -1231,8 +1258,9 @@
     }
     request("GET", "/api/status", null, function (error, status) {
       if (error) { setBusy("decks", false); warning(error, true); byId("status").innerHTML = "Engine unavailable"; return; }
+      updateAuthFromStatus(status);
       if (!status.collectionOpen && !status.authenticated) {
-        setBusy("decks", false); byId("status").innerHTML = "Sign in to AnkiWeb"; showLogin(); return;
+        setBusy("decks", false); byId("status").innerHTML = "Sign in to sync server"; showLogin(); return;
       }
       if (typeof status.pendingReviews === "number")
         storePendingReviews(status.pendingReviews);
@@ -1614,11 +1642,23 @@
         collectionSyncState = "full_download_required";
         setBusy("sync", false);
         byId("status").innerHTML = "Full sync required";
-        if (result.downloadAllowed && !result.uploadAllowed) {
-          downloadFromAnkiWeb(done); return;
+        if (result.downloadAllowed) {
+          var fullWarn = byId("full-sync-pending-warning");
+          if (fullWarn) {
+            clear(fullWarn);
+            if (pendingReviews > 0) {
+              fullWarn.appendChild(document.createTextNode(
+                "Warning: " + pendingReviews + " unsynced local review" +
+                (pendingReviews === 1 ? "" : "s") + " will be permanently overwritten."));
+              show(fullWarn);
+            } else {
+              hide(fullWarn);
+            }
+          }
+          show(byId("full-sync-panel"));
+        } else {
+          warning("Sync server requires a full sync, but download is not currently allowed.", true);
         }
-        if (result.downloadAllowed) show(byId("full-sync-panel"));
-        else warning("AnkiWeb requires a full sync, but download is not currently allowed.", true);
         window.scrollTo(0, 0); if (done) done(false); return;
       }
       if (result.statePersisted === false) {
@@ -2036,6 +2076,23 @@
   };
   byId("settings-logout").onclick = function () {
     hide(byId("settings-dialog"));
+    if (!syncAuthenticated) {
+      showLogin();
+      return;
+    }
+    var pendingEl = byId("account-pending-warning");
+    if (pendingEl) {
+      clear(pendingEl);
+      if (pendingReviews > 0) {
+        pendingEl.appendChild(document.createTextNode(
+          "Warning: You have " + pendingReviews + " unsynced local review" +
+          (pendingReviews === 1 ? "" : "s") +
+          ". Signing out or switching servers leaves them unsynced until you sync back to the original server."));
+        show(pendingEl);
+      } else {
+        hide(pendingEl);
+      }
+    }
     show(byId("account-dialog"));
   };
   byId("card-font").onchange = function () {
@@ -2143,10 +2200,17 @@
       if (error || !result || result.type === "error") {
         hide(byId("account-dialog")); warning(error || (result && result.message) || "Logout failed."); return;
       }
-      byId("status").innerHTML = "Sign in to AnkiWeb"; showLogin();
+      syncAuthenticated = false;
+      activeSyncServerType = "none";
+      activeSyncEndpoint = "";
+      updateSyncServerUI();
+      byId("status").innerHTML = "Sign in to sync server"; showLogin();
     }, 0);
   };
-  byId("auth-cancel").onclick = closeApplication;
+  byId("auth-cancel").onclick = function () {
+    hide(byId("auth-panel"));
+    loadDecks(true);
+  };
   byId("auth-submit").onclick = function () {
     var username = byId("ankiweb-username").value;
     var password = byId("ankiweb-password").value;
@@ -2162,7 +2226,13 @@
         setBusy("login", false);
         byId("ankiweb-password").value = "";
         if (error || !result || result.type === "error") { warning(error || (result && result.message) || "Sign-in failed.", true); return; }
-        hide(byId("auth-panel")); syncNow();
+        syncAuthenticated = true;
+        activeSyncServerType = result.syncServerType || (result.syncEndpoint ? "custom" : "ankiweb");
+        activeSyncEndpoint = result.syncEndpoint || "";
+        updateSyncServerUI();
+        hide(byId("auth-panel"));
+        warning("Signed in to " + formatSyncServerLabel() + ". Tap Sync when ready.", false);
+        loadDecks(true);
       }, 0);
   };
   byId("full-sync-cancel").onclick = function () {
@@ -2174,8 +2244,8 @@
     setBusy("download", true);
     state.operationEpoch += 1;
     syncError = "";
-    hide(byId("full-sync-panel")); byId("status").innerHTML = "Downloading collection from AnkiWeb...";
-    request("POST", "/api/sync/full-download", "", function (error, result) {
+    hide(byId("full-sync-panel")); byId("status").innerHTML = "Downloading collection...";
+    request("POST", "/api/sync/full-download", "confirm=1", function (error, result) {
       state.syncInFlight = false;
       setBusy("download", false);
       if (error || !result || result.type === "error") {

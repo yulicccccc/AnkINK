@@ -18,6 +18,7 @@ public:
   bool open(const std::string &path, std::string &error);
   [[nodiscard]] bool is_open() const noexcept;
   [[nodiscard]] bool is_authenticated() const noexcept;
+  [[nodiscard]] std::string sync_server_type() const;
   [[nodiscard]] std::string sync_endpoint() const;
   [[nodiscard]] std::string path() const;
 

@@ -94,9 +94,10 @@
 
   <div id="account-dialog" class="dialog-overlay hidden" role="dialog" aria-labelledby="account-dialog-title">
     <div class="confirm-dialog">
-      <p class="eyebrow">ANKIWEB ACCOUNT</p>
-      <h2 id="account-dialog-title">Log out of AnkINK</h2>
-      <p>Your reviews remain on this Kindle until you synchronize or replace the collection.</p>
+      <p class="eyebrow">SYNC ACCOUNT</p>
+      <h2 id="account-dialog-title">Log out of sync server</h2>
+      <p id="account-server-info">Your reviews remain on this Kindle until you synchronize or replace the collection.</p>
+      <p id="account-pending-warning" class="hidden"></p>
       <div class="auth-actions">
         <button id="account-cancel" type="button">Cancel</button>
         <button id="account-logout" class="dark-button" type="button">Log out</button>
@@ -150,6 +151,10 @@
           <button type="button" name="card-font-size" data-scale="1.4" aria-label="Very large card font">Aa</button>
           <button type="button" name="card-font-size" data-scale="1.6" aria-label="Extra large card font">Aa</button>
         </div>
+      </div>
+      <div class="settings-section">
+        <h3>Sync server</h3>
+        <p id="settings-sync-server" class="setting-note">Not signed in (offline only)</p>
       </div>
       <div class="settings-signout">
         <button id="settings-logout" type="button">Sign out</button>
@@ -210,10 +215,11 @@
   <div id="full-sync-panel" class="auth-panel hidden">
     <p class="eyebrow">FULL SYNC REQUIRED</p>
     <h2>Replace the Kindle collection?</h2>
-    <p>AnkiWeb will replace the local Kindle collection. Local reviews not yet on AnkiWeb will be lost.</p>
+    <p id="full-sync-message">The sync server will replace the local Kindle collection. Local reviews not yet synced will be lost.</p>
+    <p id="full-sync-pending-warning" class="hidden"></p>
     <div class="auth-actions">
       <button id="full-sync-cancel" type="button">Cancel</button>
-      <button id="full-download" class="dark-button" type="button">Download AnkiWeb</button>
+      <button id="full-download" class="dark-button" type="button">Download Collection</button>
     </div>
   </div>
 

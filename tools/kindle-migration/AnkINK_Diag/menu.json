@@ -10,6 +10,34 @@
           "action": "/mnt/us/extensions/AnkINK_Diag/diag.sh",
           "exitmenu": false,
           "status": true
+        },
+        {
+          "name": "Issue #1: 00 Native Baseline",
+          "priority": 2,
+          "action": "/mnt/us/extensions/AnkINK_Diag/diag_issue1.sh 00-native-baseline",
+          "exitmenu": false,
+          "status": true
+        },
+        {
+          "name": "Issue #1: 03 After ALC Close",
+          "priority": 3,
+          "action": "/mnt/us/extensions/AnkINK_Diag/diag_issue1.sh 03-immediately-after-close",
+          "exitmenu": false,
+          "status": true
+        },
+        {
+          "name": "Issue #1: 04 After Native Book",
+          "priority": 4,
+          "action": "/mnt/us/extensions/AnkINK_Diag/diag_issue1.sh 04-after-native-book-open",
+          "exitmenu": false,
+          "status": true
+        },
+        {
+          "name": "Issue #1: 05 After Recovery",
+          "priority": 5,
+          "action": "/mnt/us/extensions/AnkINK_Diag/diag_issue1.sh 05-after-recovery",
+          "exitmenu": false,
+          "status": true
         }
       ]
     }

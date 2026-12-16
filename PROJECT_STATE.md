@@ -1,7 +1,7 @@
 # PROJECT_STATE — ALC Ink
 
-- **Last Updated**: 2026-12-15
-- **Current Phase**: Phase 2.2 — Anki Rendering Compatibility (**PW3 ISOLATED ACCEPTANCE PASSED**; transitioning to Phase 2.3 Daily-Use Readiness: Issue #1 + Safe Sync)
+- **Last Updated**: 2026-12-16
+- **Current Phase**: Phase 2.3 — Daily-Use Readiness (P0 Atomic Auth Safety + Official Sync Server Round-Trip Verified Locally; Awaiting ARMEL CI & PW3 Physical Issue #1 / LAN Sync Validation)
 - **Target Milestone**: `ALC Ink v0.1.0-alpha.1 — Stability Preview`
 - **Local Repository**: `~/dev/ALC-Ink` (independent personal dev directory outside cloud sync and USB)
 - **Upstream Baseline**: `nimamox/AnkINK` tag `v0.5.1` (`2d1f0f2f5d1df72bd30ab31316a9e238d32b466b`)
@@ -28,6 +28,19 @@
 - **Previous Builds**:
   - Run `49616349729` (`8d1c3a3`, Artifact `16917691680`) — ✅ `success`
   - Run `49611817532` (`4e4d462`, Artifact `16915072059`) — ✅ `success`
+
+## Phase 2.3 Daily-Use Readiness Progress (2026-12-16)
+
+- **Workstream A (P0 Authentication Safety Preflight) — IMPLEMENTED**:
+  - Replaced split `host-key` + `host-key-endpoint` persistence with a single atomic versioned `auth-v1.conf` record (`version=1`, `server_type=ankiweb|custom`, `endpoint`, `host_key`) written with `O_CREAT | O_EXCL` mode `0600`, `fsync(fd)`, atomic `rename()`, and `fsync(dir_fd)`.
+  - Fail-closed startup recovery: missing, malformed, incomplete, or legacy `host-key`-only state stays unauthenticated offline and never falls back to AnkiWeb; persistence failures immediately clear in-memory `sync_auth`.
+  - Endpoint & redirect hardening in Rust: rejects embedded credentials, query strings, and fragments; blocks cross-origin HTTP 3xx redirects and HTTPS-to-HTTP downgrades in `reqwest::Client` as well as `output.new_endpoint`.
+  - Separated authentication from synchronization (`Sign in` authenticates only; `Sync` is an explicit action; full-download always requires explicit user confirmation and warns when `pendingReviews > 0`).
+- **Workstream B (Official Sync Server Protocol Integration) — LOOPBACK VERIFIED**:
+  - `tools/sync-server/start_local_sync_server.bat` enforces `SYNC_BASE` isolation (rejects `%APPDATA%\Anki2` and `%LOCALAPPDATA%\Anki2` with exit code 2).
+  - `tools/sync-server/test_protocol_roundtrip.py` verified 10/10 real protocol scenarios against official `anki.exe --syncserver` on loopback (`127.0.0.1`): wrong-password rejection, 10-card synthetic full upload, full download, `Again`/`Hard`/`Good`/`Easy` reviews + offline persistence, bidirectional normal sync with 100% matching `revlog` + scheduling + GUIDs, desktop note add/edit propagation, repeat-sync idempotency (0 duplicate revlogs), parallel non-conflicting offline merge, isolated 1x1 PNG media sync, SQLite `PRAGMA integrity_check = ok`, and server-offline error handling.
+- **Workstream C (Issue #1 Physical Lifecycle Diagnostics) — STAGE SNAPSHOTS READY**:
+  - Upgraded `tools/kindle-migration/AnkINK_Diag/diag_issue1.sh` & KUAL `menu.json` to preserve uniquely named, stage-specific (`00-native-baseline` .. `05-after-recovery`), sanitized snapshots under `/mnt/us/ankink/diag_issue1/` while suppressing `eips` screen writes during active review.
 
 ## Phase 2.1 & 2.2 Physical PW3 Validation Results (2026-12-15 / 12-16)
 

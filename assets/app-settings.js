@@ -18,6 +18,7 @@
   var cardLineHeight = "normal";
   var cardMargin = "medium";
   var cardLayoutMode = "normalized";
+  var cardTextAlign = "left";
   var aboutLogoTimer = null, aboutLogoReady = false, aboutLogoPending = false;
   var mathNodes = [], mathRepairTimer = null;
   var showAnswerControlTimer = null;
@@ -1040,7 +1041,7 @@
     image._ankinkMediaFallbackTried = false;
     image.setAttribute("src", API + "/api/media/" + encodeURIComponent(filename) + "?v=" + MEDIA_VERSION);
   }
-  function answerOnly(html) {
+  function answerOnly(html, frontHtml) {
     var source = html || "";
     var lower = source.toLowerCase();
     var marker = lower.indexOf("<hr id=answer");
@@ -1050,6 +1051,9 @@
     if (marker >= 0) {
       end = lower.indexOf(">", marker);
       if (end >= 0) return source.substring(end + 1);
+    }
+    if (frontHtml && frontHtml.length > 0 && source.indexOf(frontHtml) === 0) {
+      return source.substring(frontHtml.length);
     }
     return source;
   }
@@ -1179,6 +1183,8 @@
     cardMargin = (settings.cardMargin === "narrow" || settings.cardMargin === "wide")
       ? settings.cardMargin : "medium";
     cardLayoutMode = settings.cardLayoutMode === "original" ? "original" : "normalized";
+    cardTextAlign = (settings.cardTextAlign === "original" || settings.cardTextAlign === "center")
+      ? settings.cardTextAlign : "left";
     try { parsed = JSON.parse(settings.collapsedDecks || "{}"); }
     catch (ignored) { parsed = {}; }
     collapsedDecks = parsed && typeof parsed === "object" ? parsed : {};
@@ -1290,19 +1296,122 @@
       }
     }
   }
-  function transformAudioMarkers(html, isFront) {
-    var text = html || "";
-    var hadSound = /\[sound:[^\]]+\]/i.test(text);
-    if (!hadSound) return text;
-    var replaced = text.replace(/\[sound:[^\]]+\]/gi, '<span class="alc-audio-badge">[Audio]</span>');
-    if (isFront) {
-      var hasImg = /<img\b/i.test(text);
-      var plain = text.replace(/\[sound:[^\]]+\]/gi, "").replace(/<[^>]+>/g, "").replace(/&nbsp;/gi, " ").replace(/\s+/g, "");
-      if (!hasImg && plain.length === 0) {
-        replaced = '<div class="alc-audio-only-notice">[Audio unavailable on PW3]</div>' + replaced;
+  function createCueSpan(className, label) {
+    var span = document.createElement("span");
+    span.className = className;
+    span.appendChild(document.createTextNode(label));
+    return span;
+  }
+  function transformAnkiDirectivesInDom(root, isFront) {
+    if (!root) return;
+    var inTts = false;
+    var hadAudio = false;
+    var visibleText = "";
+    var hasImg = false;
+    var tokenRe = /\[anki:tts\b[^\]]*\]|\[\/anki:tts\]|\[sound:[^\]]+\]|\[anki:play:[^\]]+\]|\[\[type:[^\]]+\]\]/gi;
+
+    function processTextNode(textNode) {
+      var val = textNode.nodeValue || "";
+      var parent = textNode.parentNode;
+      if (!parent) return;
+      if (!inTts && !tokenRe.test(val)) {
+        visibleText += val;
+        return;
+      }
+      tokenRe.lastIndex = 0;
+      var frag = document.createDocumentFragment ? document.createDocumentFragment() : null;
+      var nodes = [];
+      var cursor = 0, m, tok, low, chunk;
+      while ((m = tokenRe.exec(val)) !== null) {
+        chunk = val.substring(cursor, m.index);
+        if (!inTts && chunk) {
+          visibleText += chunk;
+          nodes.push(document.createTextNode(chunk));
+        }
+        tok = m[0];
+        low = tok.toLowerCase();
+        if (low.indexOf("[anki:tts") === 0) {
+          inTts = true;
+          hadAudio = true;
+          nodes.push(createCueSpan("alc-audio-badge", "[TTS]"));
+        } else if (low === "[/anki:tts]") {
+          inTts = false;
+        } else if (low.indexOf("[sound:") === 0 || low.indexOf("[anki:play:") === 0) {
+          if (!inTts) {
+            hadAudio = true;
+            nodes.push(createCueSpan("alc-audio-badge", "[Audio]"));
+          }
+        } else if (low.indexOf("[[type:") === 0) {
+          if (!inTts && isFront) {
+            nodes.push(createCueSpan("alc-type-cue", "[Recall]"));
+          }
+        }
+        cursor = m.index + tok.length;
+      }
+      chunk = val.substring(cursor);
+      if (!inTts && chunk) {
+        visibleText += chunk;
+        nodes.push(document.createTextNode(chunk));
+      }
+      var i;
+      if (frag) {
+        for (i = 0; i < nodes.length; ++i) frag.appendChild(nodes[i]);
+        parent.replaceChild(frag, textNode);
+      } else {
+        for (i = 0; i < nodes.length; ++i) parent.insertBefore(nodes[i], textNode);
+        parent.removeChild(textNode);
       }
     }
-    return replaced;
+
+    function walk(node) {
+      var child = node.firstChild, next;
+      while (child) {
+        next = child.nextSibling;
+        if (child.nodeType === 3) {
+          processTextNode(child);
+        } else if (child.nodeType === 1) {
+          if (child.tagName === "IMG") hasImg = true;
+          if (!child.className || String(child.className).indexOf("katex") < 0) {
+            walk(child);
+          }
+        }
+        child = next;
+      }
+    }
+    walk(root);
+
+    if (isFront && hadAudio && !hasImg && visibleText.replace(/\s+/g, "").length === 0) {
+      var notice = document.createElement("div");
+      notice.className = "alc-audio-only-notice";
+      notice.appendChild(document.createTextNode("[Audio unavailable on PW3]"));
+      if (root.firstChild) root.insertBefore(notice, root.firstChild);
+      else root.appendChild(notice);
+    }
+  }
+  function initDetailsFallback(root) {
+    if (!root || !root.getElementsByTagName) return;
+    var list = root.getElementsByTagName("details"), i, det, summaries, sum;
+    for (i = 0; i < list.length; ++i) {
+      det = list[i];
+      if (det.getAttribute("open") === null && String(det.className || "").indexOf("alc-details-collapsed") < 0) {
+        det.className = (det.className ? det.className + " " : "") + "alc-details-collapsed";
+      }
+      summaries = det.getElementsByTagName("summary");
+      if (summaries && summaries.length > 0) {
+        sum = summaries[0];
+        sum.onclick = (function (targetDet) {
+          return function () {
+            if (String(targetDet.className || "").indexOf("alc-details-collapsed") >= 0) {
+              targetDet.className = String(targetDet.className).replace(/\balc-details-collapsed\b/g, "").replace(/\s+/g, " ").trim();
+            } else {
+              targetDet.className = (targetDet.className ? targetDet.className + " " : "") + "alc-details-collapsed";
+            }
+            scheduleScrollButtonUpdate();
+            return false;
+          };
+        }(det));
+      }
+    }
   }
   function updateAaPanelState() {
     if (byId("aa-font-val")) byId("aa-font-val").innerHTML = Math.round(fontScale * 100) + "%";
@@ -1310,6 +1419,7 @@
     var groups = [
       ["aa-line-height", cardLineHeight],
       ["aa-margin", cardMargin],
+      ["aa-align", cardTextAlign],
       ["aa-layout", cardLayoutMode]
     ], g, btns, j;
     for (g = 0; g < groups.length; ++g) {
@@ -1322,16 +1432,19 @@
   function applyReadingLayout(persist) {
     var cardEl = byId("card");
     if (cardEl) {
-      var cls = (cardEl.className || "").replace(/\balc-(lh|margin)-(compact|normal|relaxed|narrow|medium|wide)\b/g, "")
+      var cls = (cardEl.className || "")
+        .replace(/\balc-(lh|margin|align)-(compact|normal|relaxed|narrow|medium|wide|original|left|center)\b/g, "")
         .replace(/\balc-normalized\b/g, "").replace(/\s+/g, " ").trim();
       if (cardLayoutMode === "normalized") {
         cls += " alc-normalized alc-lh-" + cardLineHeight + " alc-margin-" + cardMargin;
+        if (cardTextAlign === "left" || cardTextAlign === "center") cls += " alc-align-" + cardTextAlign;
       }
       cardEl.className = cls.trim();
     }
     if (persist !== false) {
       saveSetting("cardLineHeight", cardLineHeight);
       saveSetting("cardMargin", cardMargin);
+      saveSetting("cardTextAlign", cardTextAlign);
       saveSetting("cardLayoutMode", cardLayoutMode);
     }
     updateAaPanelState();
@@ -1603,9 +1716,13 @@
           return;
         }
         state.card = card; applyCardCss(card.css);
-        safeHtml(byId("front"), transformAudioMarkers(card.front, true), "Empty front field");
+        safeHtml(byId("front"), card.front, "Empty front field");
+        transformAnkiDirectivesInDom(byId("front"), true);
+        initDetailsFallback(byId("front"));
         updateCardFlag(card.flag);
-        safeHtml(byId("back-face"), transformAudioMarkers(answerOnly(card.back), false), "No additional fields");
+        safeHtml(byId("back-face"), answerOnly(card.back, card.front), "No additional fields");
+        transformAnkiDirectivesInDom(byId("back-face"), false);
+        initDetailsFallback(byId("back-face"));
         normalizeCardTypography(byId("front"));
         normalizeCardTypography(byId("back-face"));
         collectCardMath(); resetCardScroll(); scheduleMathRepair(0);
@@ -2003,6 +2120,11 @@
     var marginButtons = document.getElementsByName("aa-margin");
     for (i = 0; i < marginButtons.length; ++i) marginButtons[i].onclick = function () {
       cardMargin = this.getAttribute("data-value");
+      applyReadingLayout(true);
+    };
+    var alignButtons = document.getElementsByName("aa-align");
+    for (i = 0; i < alignButtons.length; ++i) alignButtons[i].onclick = function () {
+      cardTextAlign = this.getAttribute("data-value");
       applyReadingLayout(true);
     };
     var layoutButtons = document.getElementsByName("aa-layout");

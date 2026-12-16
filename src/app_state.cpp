@@ -92,6 +92,7 @@ AppState::AppState(std::string data_directory)
                  {"cardLineHeight", "normal"},
                  {"cardMargin", "medium"},
                  {"cardLayoutMode", "normalized"},
+                 {"cardTextAlign", "left"},
                  {"collapsedDecks", "{}"}}) {
   load();
 }
@@ -120,6 +121,8 @@ bool AppState::valid_setting(const std::string &key,
     return one_of(value, {"narrow", "medium", "wide"});
   if (key == "cardLayoutMode")
     return one_of(value, {"normalized", "original"});
+  if (key == "cardTextAlign")
+    return one_of(value, {"original", "left", "center"});
   if (key == "collapsedDecks")
     return value.size() <= 65536 && value.size() >= 2 &&
            value.front() == '{' && value.back() == '}';
@@ -179,6 +182,7 @@ std::string AppState::settings_json() const {
          << R"(,"cardLineHeight":)" << json_string(settings_.at("cardLineHeight"))
          << R"(,"cardMargin":)" << json_string(settings_.at("cardMargin"))
          << R"(,"cardLayoutMode":)" << json_string(settings_.at("cardLayoutMode"))
+         << R"(,"cardTextAlign":)" << json_string(settings_.at("cardTextAlign"))
          << R"(,"collapsedDecks":)" << json_string(settings_.at("collapsedDecks")) << '}';
   return output.str();
 }

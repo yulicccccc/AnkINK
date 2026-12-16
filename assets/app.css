@@ -265,12 +265,21 @@ h2 { font: bold 38px/1.15 "Amazon Ember", Arial, sans-serif; }
 #card.alc-margin-narrow { padding-left: 20px; padding-right: 20px; }
 #card.alc-margin-medium { padding-left: 44px; padding-right: 44px; }
 #card.alc-margin-wide { padding-left: 72px; padding-right: 72px; }
+#card.alc-normalized.alc-align-left #front,
+#card.alc-normalized.alc-align-left #back-face { text-align: left; }
+#card.alc-normalized.alc-align-center #front,
+#card.alc-normalized.alc-align-center #back-face { text-align: center; }
+#card.alc-normalized.alc-align-left .katex-display,
+#card.alc-normalized.alc-align-left table { text-align: center; }
 #card.alc-normalized #front h1, #card.alc-normalized #back-face h1 { font-size: 1.22em; line-height: 1.4; }
 #card.alc-normalized #front h2, #card.alc-normalized #back-face h2 { font-size: 1.14em; line-height: 1.45; }
 #card.alc-normalized #front h3, #card.alc-normalized #back-face h3 { font-size: 1.06em; line-height: 1.45; }
 #card.alc-normalized #front p, #card.alc-normalized #back-face p,
 #card.alc-normalized #front li, #card.alc-normalized #back-face li { line-height: inherit; }
 
-/* Audio marker replacement badges (rendering layer only) */
-.alc-audio-badge { display: inline-block; margin: 0 4px; padding: 2px 10px; border: 2px solid #111; background: #efefef; font: bold 0.72em/1.3 "Amazon Ember", Arial, sans-serif; vertical-align: middle; }
+/* Audio, TTS, type-answer & progressive details cues (rendering layer only) */
+.alc-audio-badge, .alc-type-cue { display: inline-block; margin: 0 4px; padding: 2px 10px; border: 2px solid #111; background: #efefef; font: bold 0.72em/1.3 "Amazon Ember", Arial, sans-serif; vertical-align: middle; }
 .alc-audio-only-notice { margin-bottom: 18px; padding: 14px 18px; border: 3px solid #111; background: #efefef; font: bold 0.8em/1.4 "Amazon Ember", Arial, sans-serif; }
+.alc-details-collapsed > * { display: none; }
+.alc-details-collapsed > summary { display: block; }
+details > summary { cursor: pointer; font-weight: bold; padding: 8px 0; }

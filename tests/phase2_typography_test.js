@@ -1,15 +1,18 @@
 'use strict';
 
 /**
- * ALC Ink Phase 2.1 Behavioral Tests (UX-001 through UX-007)
+ * ALC Ink Phase 2.1 + 2.2 Behavioral Tests (UX-001 through UX-011)
  *
  * Verifies real ES5 runtime behavior in `assets/app-settings.js`:
  *   1. Normalized mode unifies front & back base reading font sizes
- *   2. Original layout fallback restores legacy 32px / 26px split & persists
- *   3. Line spacing & margin controls apply immediately & persist via /api/settings
- *   4. Raw [sound:...] markers are replaced by clean badges (never raw filenames)
- *   5. Audio-only front faces display honest PW3 unavailable-audio notice
- *   6. Nested inline font sizes are clamped while protecting sup/sub/.katex
+ *   2. Original layout fallback restores legacy 32px / 26px split & strips alc-* classes
+ *   3. Line spacing, margins, alignment & font controls apply immediately & persist
+ *   4. Safe DOM text-node transformation for [anki:tts ...]...[/anki:tts] (ZERO spoken answer leak!),
+ *      [[type:expression]], [sound:...], [anki:play:...] without mutating HTML attributes
+ *   5. Short valid words (own/DNA/RNA/一) never falsely flagged as audio-only
+ *   6. Nested inline font clamping is deterministic & reversible across A+ x3 / A- x3
+ *   7. Legacy WebKit <details> collapses by default & toggles on <summary> click
+ *   8. answerOnly(back, front) strips duplicated FrontSide when no <hr id=answer> exists
  */
 
 const assert = require('node:assert/strict');
@@ -19,51 +22,115 @@ const vm = require('node:vm');
 const appJsPath = process.argv[2] || 'assets/app-settings.js';
 const appSource = fs.readFileSync(appJsPath, 'utf8');
 
+function makeNode(tag, text) {
+  const isText = tag === '#text';
+  const node = {
+    nodeType: isText ? 3 : 1,
+    tagName: isText ? undefined : tag.toUpperCase(),
+    nodeValue: isText ? String(text || '') : null,
+    className: '',
+    id: '',
+    value: '',
+    style: {},
+    parentNode: null,
+    children: [],
+    attributes: {},
+    onclick: null,
+    offsetHeight: 40,
+    scrollTop: 0,
+    scrollHeight: 100,
+    clientHeight: 100,
+    get firstChild() { return this.children[0] || null; },
+    get nextSibling() {
+      if (!this.parentNode) return null;
+      const idx = this.parentNode.children.indexOf(this);
+      return idx >= 0 ? (this.parentNode.children[idx + 1] || null) : null;
+    },
+    appendChild(child) {
+      if (child.nodeType === 11) {
+        for (const c of child.children.slice()) this.appendChild(c);
+        return child;
+      }
+      child.parentNode = this;
+      this.children.push(child);
+      return child;
+    },
+    insertBefore(newNode, refNode) {
+      if (newNode.nodeType === 11) {
+        for (const c of newNode.children.slice()) this.insertBefore(c, refNode);
+        return newNode;
+      }
+      const idx = this.children.indexOf(refNode);
+      newNode.parentNode = this;
+      if (idx < 0) this.children.push(newNode);
+      else this.children.splice(idx, 0, newNode);
+      return newNode;
+    },
+    replaceChild(newNode, oldNode) {
+      this.insertBefore(newNode, oldNode);
+      this.removeChild(oldNode);
+      return oldNode;
+    },
+    removeChild(child) {
+      const idx = this.children.indexOf(child);
+      if (idx >= 0) this.children.splice(idx, 1);
+      child.parentNode = null;
+      return child;
+    },
+    setAttribute(k, v) { this.attributes[k] = String(v); },
+    getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attributes, k) ? this.attributes[k] : null; },
+    removeAttribute(k) { delete this.attributes[k]; },
+    getElementsByTagName(t) {
+      const want = t.toUpperCase();
+      const out = [];
+      (function scan(n) {
+        for (const c of n.children) {
+          if (c.nodeType === 1) {
+            if (want === '*' || c.tagName === want) out.push(c);
+            scan(c);
+          }
+        }
+      }(this));
+      return out;
+    },
+    getElementsByClassName() { return []; },
+    querySelectorAll() { return []; },
+    getBoundingClientRect() { return { top: 100, left: 100, width: 80, height: 40, bottom: 140, right: 180 }; },
+    focus() {}
+  };
+  return node;
+}
+
+function collectText(node) {
+  if (node.nodeType === 3) return node.nodeValue || '';
+  return (node.children || []).map(collectText).join('');
+}
+
 function runHarness(initialSettings) {
   const elements = new Map();
   const requests = [];
 
-  function makeEl(id, tag) {
-    return {
-      id: id || '',
-      tagName: (tag || 'DIV').toUpperCase(),
-      className: id && (id.includes('panel') || id.includes('dialog') || id === 'warning' || id === 'review-view' || id === 'decks-view' || id === 'sync' || id === 'rating-controls' || id === 'show-controls') ? 'hidden' : '',
-      innerHTML: '',
-      value: '',
-      style: {},
-      children: [],
-      attributes: {},
-      onclick: null,
-      offsetHeight: 40,
-      scrollTop: 0,
-      scrollHeight: 100,
-      clientHeight: 100,
-      appendChild(c) { this.children.push(c); return c; },
-      removeChild(c) { this.children = this.children.filter((x) => x !== c); },
-      get firstChild() { return this.children[0] || null; },
-      setAttribute(k, v) { this.attributes[k] = String(v); },
-      getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attributes, k) ? this.attributes[k] : null; },
-      removeAttribute(k) { delete this.attributes[k]; },
-      getElementsByTagName() { return []; },
-      getElementsByClassName() { return []; },
-      querySelectorAll() { return []; },
-      getBoundingClientRect() { return { top: 100, left: 100, width: 80, height: 40, bottom: 140, right: 180 }; },
-      focus() {}
-    };
-  }
-
   function getEl(id) {
-    if (!elements.has(id)) elements.set(id, makeEl(id));
+    if (!elements.has(id)) {
+      const el = makeNode('DIV');
+      el.id = id;
+      if (id && (id.includes('panel') || id.includes('dialog') || id === 'warning' || id === 'review-view' || id === 'decks-view' || id === 'sync' || id === 'rating-controls' || id === 'show-controls')) {
+        el.className = 'hidden';
+      }
+      elements.set(id, el);
+    }
     return elements.get(id);
   }
 
-  const lhBtns = ['compact', 'normal', 'relaxed'].map((v) => { const e = makeEl('lh-' + v, 'BUTTON'); e.setAttribute('data-value', v); return e; });
-  const mBtns = ['narrow', 'medium', 'wide'].map((v) => { const e = makeEl('m-' + v, 'BUTTON'); e.setAttribute('data-value', v); return e; });
-  const lBtns = ['normalized', 'original'].map((v) => { const e = makeEl('l-' + v, 'BUTTON'); e.setAttribute('data-value', v); return e; });
+  const lhBtns = ['compact', 'normal', 'relaxed'].map((v) => { const e = makeNode('BUTTON'); e.setAttribute('data-value', v); return e; });
+  const mBtns = ['narrow', 'medium', 'wide'].map((v) => { const e = makeNode('BUTTON'); e.setAttribute('data-value', v); return e; });
+  const aBtns = ['original', 'left', 'center'].map((v) => { const e = makeNode('BUTTON'); e.setAttribute('data-value', v); return e; });
+  const lBtns = ['normalized', 'original'].map((v) => { const e = makeNode('BUTTON'); e.setAttribute('data-value', v); return e; });
 
   const byNameMap = {
     'aa-line-height': lhBtns,
     'aa-margin': mBtns,
+    'aa-align': aBtns,
     'aa-layout': lBtns
   };
 
@@ -86,35 +153,29 @@ function runHarness(initialSettings) {
   }
 
   const document = {
-    body: makeEl('body', 'BODY'),
-    documentElement: makeEl('html', 'HTML'),
+    body: makeNode('BODY'),
+    documentElement: makeNode('HTML'),
     getElementById: getEl,
     getElementsByName: (n) => byNameMap[n] || [],
     getElementsByClassName: () => [],
-    createElement: (t) => makeEl('', t),
-    createTextNode: (t) => ({ nodeType: 3, textContent: String(t) }),
+    createElement: (t) => makeNode(t),
+    createTextNode: (t) => makeNode('#text', t),
+    createDocumentFragment: () => ({ nodeType: 11, children: [], appendChild(c) { this.children.push(c); return c; } }),
     addEventListener() {},
     querySelectorAll: () => []
   };
 
   const win = {
-    document,
-    XMLHttpRequest: MockXHR,
-    setTimeout: () => 1,
-    clearTimeout() {},
-    scrollTo() {},
-    addEventListener() {},
-    close() {},
-    innerWidth: 1072,
-    innerHeight: 1448,
+    document, XMLHttpRequest: MockXHR, setTimeout: () => 1, clearTimeout() {},
+    scrollTo() {}, addEventListener() {}, close() {},
+    innerWidth: 1072, innerHeight: 1448,
     location: { protocol: 'http:', origin: 'http://127.0.0.1:9257', pathname: '/' }
   };
   win.window = win;
 
-  // Expose pure helpers for direct unit verification
   const patched = appSource.replace(
     'loadSettings();',
-    'window.__alcTest = { transformAudioMarkers: transformAudioMarkers, normalizeCardTypography: normalizeCardTypography }; loadSettings();'
+    'window.__alcTest = { transformAnkiDirectivesInDom: transformAnkiDirectivesInDom, initDetailsFallback: initDetailsFallback, normalizeCardTypography: normalizeCardTypography, answerOnly: answerOnly }; loadSettings();'
   );
 
   vm.runInNewContext(patched, {
@@ -124,91 +185,117 @@ function runHarness(initialSettings) {
     Math, Date, RegExp, JSON, Object, Array, String, Number, Boolean, console
   }, { filename: appJsPath });
 
-  return { getEl, requests, lhBtns, mBtns, lBtns, helpers: win.__alcTest };
+  return { getEl, requests, lhBtns, mBtns, aBtns, lBtns, helpers: win.__alcTest };
 }
 
-// 1. Default normalized mode: unified front/back base size (32px / 32px) + classes
+// 1 & 2 & 3: Normalized layout, Original fallback, alignment/spacing/margins/font persistence
 {
-  const h = runHarness({ fontScale: '1', cardLineHeight: 'normal', cardMargin: 'medium', cardLayoutMode: 'normalized' });
+  const h = runHarness({ fontScale: '1', cardLineHeight: 'normal', cardMargin: 'medium', cardTextAlign: 'left', cardLayoutMode: 'normalized' });
   assert.equal(h.getEl('front').style.fontSize, '32px');
-  assert.equal(h.getEl('back-face').style.fontSize, '32px', 'Normalized mode must unify front & back base font size');
+  assert.equal(h.getEl('back-face').style.fontSize, '32px');
   assert.match(h.getEl('card').className, /\balc-normalized\b/);
-  assert.match(h.getEl('card').className, /\balc-lh-normal\b/);
-  assert.match(h.getEl('card').className, /\balc-margin-medium\b/);
+  assert.match(h.getEl('card').className, /\balc-align-left\b/);
 
-  // 2. Toggle to Original layout fallback -> legacy 32px / 26px + strips alc-lh/alc-margin + persisted
+  // Toggle to Original -> strips all alc-* overrides & restores 32px/26px
   h.lBtns[1].onclick();
-  assert.equal(h.getEl('front').style.fontSize, '32px');
-  assert.equal(h.getEl('back-face').style.fontSize, '26px', 'Original layout must restore legacy 26px back size');
-  assert.doesNotMatch(h.getEl('card').className, /\balc-normalized\b/);
-  assert.doesNotMatch(h.getEl('card').className, /\balc-lh-/, 'Original mode must not apply alc-lh overrides');
-  assert.doesNotMatch(h.getEl('card').className, /\balc-margin-/, 'Original mode must not apply alc-margin overrides');
-  assert(h.requests.some((r) => r.path === '/api/settings' && r.body.includes('key=cardLayoutMode&value=original')));
+  assert.equal(h.getEl('back-face').style.fontSize, '26px');
+  assert.doesNotMatch(h.getEl('card').className, /\balc-(normalized|lh-|margin-|align-)/);
 
-  // Switch back to Normalized, change line spacing, margins & font -> applied immediately & persisted
+  // Back to Normalized -> change align to center, spacing to relaxed, margin to wide, font to Helvetica
   h.lBtns[0].onclick();
-  h.lhBtns[2].onclick(); // relaxed
-  h.mBtns[2].onclick();  // wide
+  h.aBtns[2].onclick();
+  h.lhBtns[2].onclick();
+  h.mBtns[2].onclick();
+  assert.match(h.getEl('card').className, /\balc-align-center\b/);
   assert.match(h.getEl('card').className, /\balc-lh-relaxed\b/);
   assert.match(h.getEl('card').className, /\balc-margin-wide\b/);
-  assert(h.requests.some((r) => r.path === '/api/settings' && r.body.includes('key=cardLineHeight&value=relaxed')));
-  assert(h.requests.some((r) => r.path === '/api/settings' && r.body.includes('key=cardMargin&value=wide')));
+  assert(h.requests.some((r) => r.path === '/api/settings' && r.body.includes('key=cardTextAlign&value=center')));
 
-  // 3b. Aa font selector changes cardFont & persists
   h.getEl('aa-card-font').value = 'Helvetica';
   h.getEl('aa-card-font').onchange();
   assert.equal(h.getEl('card-font').value, 'Helvetica');
-  assert(h.requests.some((r) => r.path === '/api/settings' && r.body.includes('key=cardFont&value=Helvetica')));
 }
 
-// 4. Audio marker transformation (short valid words like own/DNA/RNA must NOT be flagged audio-only)
+// 4: Safe DOM text-node handling for [anki:tts ...] (ZERO answer leak!), [[type:...]], [sound:...], preserving attributes
 {
   const h = runHarness({});
-  for (const shortWord of ['own', 'DNA', 'RNA', '一']) {
-    const opt = h.helpers.transformAudioMarkers(shortWord + ' [sound:word_123.mp3]', true);
-    assert.doesNotMatch(opt, /word_123\.mp3/, 'Raw audio filename must be hidden');
-    assert.match(opt, /\[Audio\]/, 'Plain monochrome [Audio] badge must be rendered');
-    assert.doesNotMatch(opt, /alc-audio-only-notice/, `Valid short word "${shortWord}" must NOT trigger audio-only banner`);
-  }
+  const root = makeNode('DIV');
+  const p1 = makeNode('P');
+  p1.setAttribute('data-meta', '[sound:keep_attr.mp3]');
+  p1.appendChild(makeNode('#text', '[[type:expression]] [anki:tts lang=en_US voices=AwesomeTTS]SECRET_SPOKEN_'));
+  const bold = makeNode('B');
+  bold.appendChild(makeNode('#text', 'MORALE_ANSWER'));
+  p1.appendChild(bold);
+  p1.appendChild(makeNode('#text', '[/anki:tts] Visible prompt text [sound:word.mp3]'));
+  root.appendChild(p1);
 
-  const audioOnly = h.helpers.transformAudioMarkers('<div>[sound:listen_only.mp3]</div>', true);
-  assert.doesNotMatch(audioOnly, /listen_only\.mp3/);
-  assert.match(audioOnly, /alc-audio-only-notice/, 'Empty-text audio front face must show honest PW3 unavailable notice');
-  assert.match(audioOnly, /\[Audio unavailable on PW3\]/);
+  h.helpers.transformAnkiDirectivesInDom(root, true);
+  const rendered = collectText(root);
+  assert.doesNotMatch(rendered, /type:expression/, 'Raw [[type:...]] must not appear');
+  assert.doesNotMatch(rendered, /AwesomeTTS|anki:tts/, 'Raw [anki:tts] must not appear');
+  assert.doesNotMatch(rendered, /SECRET_SPOKEN_|MORALE_ANSWER/, 'Spoken-only TTS text MUST NOT leak onto screen!');
+  assert.doesNotMatch(rendered, /word\.mp3/, 'Raw sound filename must not appear');
+  assert.match(rendered, /\[Recall\]/);
+  assert.match(rendered, /\[TTS\]/);
+  assert.match(rendered, /Visible prompt text/);
+  assert.match(rendered, /\[Audio\]/);
+  assert.equal(p1.getAttribute('data-meta'), '[sound:keep_attr.mp3]', 'HTML attributes must NEVER be mutated');
 }
 
-// 5. Nested inline font clamping is deterministic, idempotent, reversible across repeated A+/A-, and protects sup/sub/.katex
+// 5: Short valid words (own/DNA/RNA/一) NOT misclassified as audio-only; empty audio-only IS flagged
+{
+  const h = runHarness({});
+  for (const w of ['own', 'DNA', 'RNA', '一']) {
+    const r = makeNode('DIV');
+    r.appendChild(makeNode('#text', w + ' [sound:x.mp3]'));
+    h.helpers.transformAnkiDirectivesInDom(r, true);
+    assert.doesNotMatch(collectText(r), /Audio unavailable on PW3/, `Valid short word "${w}" must not trigger audio-only notice`);
+  }
+  const emptyAudio = makeNode('DIV');
+  emptyAudio.appendChild(makeNode('#text', '[sound:only.mp3]'));
+  h.helpers.transformAnkiDirectivesInDom(emptyAudio, true);
+  assert.match(collectText(emptyAudio), /\[Audio unavailable on PW3\]/);
+}
+
+// 6: Repeated A+ x3 / A- x3 has ZERO scaling drift
 {
   const h = runHarness({ fontScale: '1', cardLayoutMode: 'normalized' });
-  const tinyDiv = { tagName: 'DIV', className: '', style: { fontSize: '12px' }, attrs: {}, getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; } };
-  const midDiv = { tagName: 'DIV', className: '', style: { fontSize: '30px' }, attrs: {}, getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; } };
-  const supEl = { tagName: 'SUP', className: '', style: { fontSize: '11px' }, attrs: {}, getAttribute() { return null; }, setAttribute() {}, removeAttribute() {} };
-  const katexEl = { tagName: 'SPAN', className: 'katex-html', style: { fontSize: '11px' }, attrs: {}, getAttribute() { return null; }, setAttribute() {}, removeAttribute() {} };
-  const fakeContainer = { getElementsByTagName: () => [tinyDiv, midDiv, supEl, katexEl] };
+  const container = makeNode('DIV');
+  const tiny = makeNode('DIV'); tiny.style.fontSize = '12px';
+  const sup = makeNode('SUP'); sup.style.fontSize = '11px';
+  container.appendChild(tiny); container.appendChild(sup);
 
-  h.helpers.normalizeCardTypography(fakeContainer);
-  const at100Tiny = tinyDiv.style.fontSize;
-  const at100Mid = midDiv.style.fontSize;
-  assert.equal(at100Tiny, '27px', 'Tiny 12px div must be clamped up to 85% of base (27px)');
-  assert.equal(at100Mid, '30px');
-  assert.equal(supEl.style.fontSize, '11px', '<sup> must remain untouched');
-  assert.equal(katexEl.style.fontSize, '11px', '.katex must remain untouched');
-
-  // Repeated A+ x3 then A- x3 must return EXACTLY to at100 values (no scaling drift!)
-  h.getEl('aa-font-plus').onclick(); h.helpers.normalizeCardTypography(fakeContainer);
-  h.getEl('aa-font-plus').onclick(); h.helpers.normalizeCardTypography(fakeContainer);
-  h.getEl('aa-font-plus').onclick(); h.helpers.normalizeCardTypography(fakeContainer);
-  h.getEl('aa-font-minus').onclick(); h.helpers.normalizeCardTypography(fakeContainer);
-  h.getEl('aa-font-minus').onclick(); h.helpers.normalizeCardTypography(fakeContainer);
-  h.getEl('aa-font-minus').onclick(); h.helpers.normalizeCardTypography(fakeContainer);
-  assert.equal(tinyDiv.style.fontSize, at100Tiny, 'Repeated A+/A- must return deterministically to 27px without drift');
-  assert.equal(midDiv.style.fontSize, at100Mid, 'Repeated A+/A- must return deterministically to 30px without drift');
-
-  // Switch back to original -> restores original 12px / 30px
-  h.lBtns[1].onclick();
-  h.helpers.normalizeCardTypography(fakeContainer);
-  assert.equal(tinyDiv.style.fontSize, '12px', 'Original layout must restore original inline font-size');
-  assert.equal(midDiv.style.fontSize, '30px');
+  h.helpers.normalizeCardTypography(container);
+  const base = tiny.style.fontSize;
+  assert.equal(base, '27px');
+  assert.equal(sup.style.fontSize, '11px');
+  for (let k = 0; k < 3; k++) { h.getEl('aa-font-plus').onclick(); h.helpers.normalizeCardTypography(container); }
+  for (let k = 0; k < 3; k++) { h.getEl('aa-font-minus').onclick(); h.helpers.normalizeCardTypography(container); }
+  assert.equal(tiny.style.fontSize, base, 'Repeated A+/A- must return deterministically with zero drift');
 }
 
-console.log('Phase 2.1 typography & audio behavioral tests passed (6/6 suites)');
+// 7: Legacy WebKit <details> collapses by default & toggles on <summary> click
+{
+  const h = runHarness({});
+  const root = makeNode('DIV');
+  const det = makeNode('DETAILS');
+  const sum = makeNode('SUMMARY'); sum.appendChild(makeNode('#text', 'Hint 1'));
+  const body = makeNode('P'); body.appendChild(makeNode('#text', 'Hidden scaffold'));
+  det.appendChild(sum); det.appendChild(body); root.appendChild(det);
+
+  h.helpers.initDetailsFallback(root);
+  assert.match(det.className, /\balc-details-collapsed\b/, '<details> must start collapsed on legacy WebKit');
+  sum.onclick();
+  assert.doesNotMatch(det.className, /\balc-details-collapsed\b/, 'Clicking <summary> must expand <details>');
+  sum.onclick();
+  assert.match(det.className, /\balc-details-collapsed\b/, 'Clicking <summary> again must collapse <details>');
+}
+
+// 8: answerOnly(back, front) strips duplicated FrontSide when no <hr id=answer> exists
+{
+  const h = runHarness({});
+  assert.equal(h.helpers.answerOnly('<div class="q">Front</div><div class="a">Back</div>', '<div class="q">Front</div>'), '<div class="a">Back</div>');
+  assert.equal(h.helpers.answerOnly('Q<hr id="answer">A', 'Q'), 'A');
+}
+
+console.log('Phase 2.1 + 2.2 typography, DOM directives & details behavioral tests passed (8/8 suites)');

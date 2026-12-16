@@ -51,6 +51,7 @@ const settings = {
   cardLineHeight: 'normal',
   cardMargin: 'medium',
   cardLayoutMode: 'normalized',
+  cardTextAlign: 'left',
   simulator: true
 };
 

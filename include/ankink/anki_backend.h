@@ -22,8 +22,15 @@ char *ankink_anki_card_action(AnkinkAnkiBackend *backend, int64_t card_id,
 char *ankink_anki_undo(AnkinkAnkiBackend *backend);
 char *ankink_anki_login(AnkinkAnkiBackend *backend, const char *username,
                         const char *password);
+char *ankink_anki_login_with_endpoint(AnkinkAnkiBackend *backend,
+                                      const char *username,
+                                      const char *password,
+                                      const char *endpoint);
 char *ankink_anki_set_host_key(AnkinkAnkiBackend *backend,
                                const char *host_key);
+char *ankink_anki_set_host_key_with_endpoint(AnkinkAnkiBackend *backend,
+                                             const char *host_key,
+                                             const char *endpoint);
 char *ankink_anki_host_key(AnkinkAnkiBackend *backend);
 char *ankink_anki_logout(AnkinkAnkiBackend *backend);
 char *ankink_anki_sync(AnkinkAnkiBackend *backend);

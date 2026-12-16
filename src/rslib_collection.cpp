@@ -28,30 +28,45 @@ std::string data_directory() {
 }
 
 std::string host_key_path() { return data_directory() + "/host-key"; }
+std::string host_endpoint_path() { return data_directory() + "/host-key-endpoint"; }
 
-std::string read_host_key() {
-  std::ifstream input(host_key_path(), std::ios::binary);
-  std::string key;
-  std::getline(input, key);
-  return key;
+std::string read_small_file(const std::string &path) {
+  std::ifstream input(path, std::ios::binary);
+  std::string value;
+  std::getline(input, value);
+  return value;
 }
 
-bool write_host_key(const std::string &key) {
+std::string read_host_key() { return read_small_file(host_key_path()); }
+std::string read_host_endpoint() { return read_small_file(host_endpoint_path()); }
+
+bool write_secure_file(const std::string &path, const std::string &value) {
   const std::string directory = data_directory();
   if (::mkdir(directory.c_str(), 0700) != 0 && errno != EEXIST)
     return false;
-  const std::string path = host_key_path();
   const std::string temporary = path + ".tmp";
   {
     std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
     if (!output)
       return false;
-    output << key << '\n';
+    output << value << '\n';
     if (!output)
       return false;
   }
   ::chmod(temporary.c_str(), 0600);
   return ::rename(temporary.c_str(), path.c_str()) == 0;
+}
+
+bool write_host_key(const std::string &key) {
+  return write_secure_file(host_key_path(), key);
+}
+
+bool write_host_endpoint(const std::string &endpoint) {
+  if (endpoint.empty()) {
+    ::unlink(host_endpoint_path().c_str());
+    return true;
+  }
+  return write_secure_file(host_endpoint_path(), endpoint);
 }
 
 } // namespace
@@ -99,9 +114,14 @@ class Collection::Impl {
 public:
   Impl() : backend_(ankink_anki_backend_new()) {
     const std::string key = read_host_key();
-    if (backend_ && !key.empty())
-      ankink_anki_string_free(
-          ankink_anki_set_host_key(backend_, key.c_str()));
+    const std::string endpoint = read_host_endpoint();
+    if (backend_ && !key.empty()) {
+      const std::string res = take_json(ankink_anki_set_host_key_with_endpoint(
+          backend_, key.c_str(), endpoint.empty() ? nullptr : endpoint.c_str()));
+      if (res.find(R"("type":"error")") == std::string::npos) {
+        sync_endpoint_ = endpoint;
+      }
+    }
   }
   ~Impl() { ankink_anki_backend_free(backend_); }
 
@@ -121,6 +141,7 @@ public:
 
   AnkinkAnkiBackend *backend_{};
   std::string path_;
+  std::string sync_endpoint_;
   bool open_{};
 };
 
@@ -139,6 +160,7 @@ bool Collection::is_authenticated() const noexcept {
   ankink_anki_string_free(key);
   return true;
 }
+std::string Collection::sync_endpoint() const { return impl_->sync_endpoint_; }
 std::string Collection::path() const { return impl_->path_; }
 
 std::string Collection::decks_json() const {
@@ -171,24 +193,28 @@ std::string Collection::undo_json() {
 }
 
 std::string Collection::login_json(const std::string &username,
-                                   const std::string &password) {
-  const std::string response = take_json(
-      ankink_anki_login(impl_->backend_, username.c_str(), password.c_str()));
+                                   const std::string &password,
+                                   const std::string &endpoint) {
+  const std::string response = take_json(ankink_anki_login_with_endpoint(
+      impl_->backend_, username.c_str(), password.c_str(),
+      endpoint.empty() ? nullptr : endpoint.c_str()));
   if (response.find(R"("type":"error")") == std::string::npos) {
     char *raw_key = ankink_anki_host_key(impl_->backend_);
     if (raw_key) {
       const std::string key(raw_key);
       ankink_anki_string_free(raw_key);
-      if (!write_host_key(key))
-        return R"({"type":"error","message":"Signed in, but could not securely save the AnkiWeb host key"})";
+      if (!write_host_key(key) || !write_host_endpoint(endpoint))
+        return R"({"type":"error","message":"Signed in, but could not securely save sync credentials"})";
+      impl_->sync_endpoint_ = endpoint;
     }
   }
   return response;
 }
 
 std::string Collection::logout_json() {
-  const std::string path = host_key_path();
-  ::unlink(path.c_str());
+  ::unlink(host_key_path().c_str());
+  ::unlink(host_endpoint_path().c_str());
+  impl_->sync_endpoint_.clear();
   return take_json(ankink_anki_logout(impl_->backend_));
 }
 

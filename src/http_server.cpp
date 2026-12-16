@@ -419,6 +419,7 @@ void HttpServer::handle_client(int client) noexcept {
         return std::string(R"({"type":"status","version":")") + ANKINK_VERSION +
           R"(","collectionOpen":)" + (collection_.is_open() ? "true" : "false") +
           R"(,"authenticated":)" + (collection_.is_authenticated() ? "true" : "false") +
+          R"(,"syncEndpoint":)" + json_string(collection_.sync_endpoint()) +
           R"(,"collection":)" + json_string(options_.collection_path) +
           R"(,"pendingReviews":)" + std::to_string(app_state_.pending_reviews()) +
           R"(,"error":)" + json_string(collection_error_) + "}";
@@ -531,10 +532,11 @@ void HttpServer::handle_client(int client) noexcept {
     } else if (request.method == "POST" && request.target == "/api/auth/login") {
       const std::string username = form_value(request.body, "username");
       const std::string password = form_value(request.body, "password");
+      const std::string endpoint = form_value(request.body, "endpoint");
       if (username.empty() || password.empty())
         throw std::runtime_error("username and password are required");
-      const std::string body = collection_call([this, &username, &password] {
-        return collection_.login_json(username, password);
+      const std::string body = collection_call([this, &username, &password, &endpoint] {
+        return collection_.login_json(username, password, endpoint);
       });
       respond(client, 200, "OK", "application/json; charset=utf-8", body);
     } else if (request.method == "POST" && request.target == "/api/auth/logout") {

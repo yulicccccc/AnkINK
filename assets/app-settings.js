@@ -2150,14 +2150,18 @@
   byId("auth-submit").onclick = function () {
     var username = byId("ankiweb-username").value;
     var password = byId("ankiweb-password").value;
-    if (!username || !password) { warning("Enter your AnkiWeb email and password."); return; }
+    var endpoint = byId("ankiweb-endpoint") ? byId("ankiweb-endpoint").value.replace(/^\s+|\s+$/g, "") : "";
+    if (!username || !password) { warning("Enter your sync username and password."); return; }
     setBusy("login", true);
-    byId("status").innerHTML = "Signing into AnkiWeb...";
-    request("POST", "/api/auth/login", "username=" + encodeURIComponent(username) + "&password=" + encodeURIComponent(password),
+    byId("status").innerHTML = endpoint ? "Signing into custom sync server..." : "Signing into AnkiWeb...";
+    request("POST", "/api/auth/login",
+      "username=" + encodeURIComponent(username) +
+      "&password=" + encodeURIComponent(password) +
+      (endpoint ? "&endpoint=" + encodeURIComponent(endpoint) : ""),
       function (error, result) {
         setBusy("login", false);
         byId("ankiweb-password").value = "";
-        if (error || !result || result.type === "error") { warning(error || (result && result.message) || "Sign-in failed."); return; }
+        if (error || !result || result.type === "error") { warning(error || (result && result.message) || "Sign-in failed.", true); return; }
         hide(byId("auth-panel")); syncNow();
       }, 0);
   };

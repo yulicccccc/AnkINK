@@ -355,7 +355,8 @@ std::string Collection::card_action_json(std::int64_t card_id,
 std::string Collection::undo_json() {
   return R"({"type":"error","message":"Undo requires the Anki backend"})";
 }
-std::string Collection::login_json(const std::string &, const std::string &) {
+std::string Collection::sync_endpoint() const { return ""; }
+std::string Collection::login_json(const std::string &, const std::string &, const std::string &) {
   return R"({"type":"error","message":"This build does not include AnkiWeb sync"})";
 }
 std::string Collection::logout_json() {

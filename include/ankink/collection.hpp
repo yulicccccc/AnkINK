@@ -18,6 +18,7 @@ public:
   bool open(const std::string &path, std::string &error);
   [[nodiscard]] bool is_open() const noexcept;
   [[nodiscard]] bool is_authenticated() const noexcept;
+  [[nodiscard]] std::string sync_endpoint() const;
   [[nodiscard]] std::string path() const;
 
   // All returned values are JSON objects ready for the JavaScript bridge.
@@ -31,7 +32,8 @@ public:
                                              const std::string &action);
   [[nodiscard]] std::string undo_json();
   [[nodiscard]] std::string login_json(const std::string &username,
-                                       const std::string &password);
+                                       const std::string &password,
+                                       const std::string &endpoint = "");
   [[nodiscard]] std::string logout_json();
   [[nodiscard]] std::string sync_json();
   [[nodiscard]] std::string sync_media_json();

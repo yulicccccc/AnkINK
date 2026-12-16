@@ -298,4 +298,17 @@ function runHarness(initialSettings) {
   assert.equal(h.helpers.answerOnly('Q<hr id="answer">A', 'Q'), 'A');
 }
 
-console.log('Phase 2.1 + 2.2 typography, DOM directives & details behavioral tests passed (8/8 suites)');
+// 9: Custom self-hosted sync server endpoint is sent on /api/auth/login
+{
+  const h = runHarness({});
+  h.getEl('ankiweb-username').value = 'testuser';
+  h.getEl('ankiweb-password').value = 'testpass';
+  h.getEl('ankiweb-endpoint').value = 'http://127.0.0.1:8080/';
+  h.getEl('auth-submit').onclick();
+  assert(
+    h.requests.some((r) => r.path === '/api/auth/login' && r.body.includes('endpoint=http%3A%2F%2F127.0.0.1%3A8080%2F')),
+    'Login must forward custom sync server endpoint when provided'
+  );
+}
+
+console.log('Phase 2.1 + 2.2 + 2.3 typography, DOM directives, details & syncEndpoint tests passed (9/9 suites)');

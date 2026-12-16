@@ -344,30 +344,61 @@ impl AnkinkAnkiBackend {
         Ok(json!({"type": "undone"}))
     }
 
-    fn login(&mut self, username: &str, password: &str) -> Result<Value, String> {
-        let auth = self
+    fn parse_sync_endpoint(endpoint: Option<&str>) -> Result<Option<reqwest::Url>, String> {
+        let Some(raw) = endpoint.map(str::trim).filter(|s| !s.is_empty()) else {
+            return Ok(None);
+        };
+        let mut url = reqwest::Url::parse(raw)
+            .map_err(|error| format!("Invalid sync server URL: {error}"))?;
+        match url.scheme() {
+            "http" | "https" => {}
+            other => return Err(format!("Unsupported sync server scheme: {other}")),
+        }
+        if url.host_str().is_none() {
+            return Err("Sync server URL must include a host".to_owned());
+        }
+        if !url.username().is_empty() || url.password().is_some() {
+            return Err("Sync server URL must not embed credentials".to_owned());
+        }
+        if !url.path().ends_with('/') {
+            let path = format!("{}/", url.path());
+            url.set_path(&path);
+        }
+        Ok(Some(url))
+    }
+
+    fn login(&mut self, username: &str, password: &str, endpoint: Option<&str>) -> Result<Value, String> {
+        let parsed_endpoint = Self::parse_sync_endpoint(endpoint)?;
+        let endpoint_str = parsed_endpoint.as_ref().map(|u| u.as_str().to_owned());
+        let mut auth = self
             .runtime
             .block_on(sync_login(
                 username.to_owned(),
                 password.to_owned(),
-                None,
+                endpoint_str,
                 self.web_client.clone(),
             ))
             .map_err(|error| error.to_string())?;
+        if auth.endpoint.is_none() && parsed_endpoint.is_some() {
+            auth.endpoint = parsed_endpoint;
+        }
+        let active_endpoint = auth.endpoint.as_ref().map(|u| u.as_str().to_owned()).unwrap_or_default();
         self.sync_auth = Some(auth);
-        Ok(json!({"type": "authenticated", "username": username}))
+        Ok(json!({"type": "authenticated", "username": username, "syncEndpoint": active_endpoint}))
     }
 
-    fn set_host_key(&mut self, host_key: &str) -> Result<Value, String> {
+    fn set_host_key(&mut self, host_key: &str, endpoint: Option<&str>) -> Result<Value, String> {
         if host_key.is_empty() {
             return Err("Host key is empty".to_owned());
         }
+        let parsed_endpoint = Self::parse_sync_endpoint(endpoint)?;
+        let active_endpoint = parsed_endpoint.as_ref().map(|u| u.as_str().to_owned()).unwrap_or_default();
         self.sync_auth = Some(SyncAuth {
             hkey: host_key.to_owned(),
-            endpoint: None,
+            endpoint: parsed_endpoint,
             io_timeout_secs: Some(120),
         });
-        Ok(json!({"type": "authenticated"}))
+        Ok(json!({"type": "authenticated", "syncEndpoint": active_endpoint}))
     }
 
     fn logout(&mut self) -> Result<Value, String> {
@@ -601,10 +632,28 @@ pub extern "C" fn ankink_anki_login(
     username: *const c_char,
     password: *const c_char,
 ) -> *mut c_char {
+    ankink_anki_login_with_endpoint(backend, username, password, ptr::null())
+}
+
+#[no_mangle]
+pub extern "C" fn ankink_anki_login_with_endpoint(
+    backend: *mut AnkinkAnkiBackend,
+    username: *const c_char,
+    password: *const c_char,
+    endpoint: *const c_char,
+) -> *mut c_char {
     ffi_json(backend, |backend| {
         let username = required_string(username, "username")?;
         let password = required_string(password, "password")?;
-        backend.login(&username, &password)
+        let endpoint_opt = if endpoint.is_null() {
+            None
+        } else {
+            let s = unsafe { CStr::from_ptr(endpoint) }
+                .to_str()
+                .map_err(|_| "Invalid UTF-8 in sync endpoint".to_owned())?;
+            if s.trim().is_empty() { None } else { Some(s.to_owned()) }
+        };
+        backend.login(&username, &password, endpoint_opt.as_deref())
     })
 }
 
@@ -613,9 +662,26 @@ pub extern "C" fn ankink_anki_set_host_key(
     backend: *mut AnkinkAnkiBackend,
     host_key: *const c_char,
 ) -> *mut c_char {
+    ankink_anki_set_host_key_with_endpoint(backend, host_key, ptr::null())
+}
+
+#[no_mangle]
+pub extern "C" fn ankink_anki_set_host_key_with_endpoint(
+    backend: *mut AnkinkAnkiBackend,
+    host_key: *const c_char,
+    endpoint: *const c_char,
+) -> *mut c_char {
     ffi_json(backend, |backend| {
         let host_key = required_string(host_key, "host key")?;
-        backend.set_host_key(&host_key)
+        let endpoint_opt = if endpoint.is_null() {
+            None
+        } else {
+            let s = unsafe { CStr::from_ptr(endpoint) }
+                .to_str()
+                .map_err(|_| "Invalid UTF-8 in sync endpoint".to_owned())?;
+            if s.trim().is_empty() { None } else { Some(s.to_owned()) }
+        };
+        backend.set_host_key(&host_key, endpoint_opt.as_deref())
     })
 }
 

@@ -193,9 +193,11 @@
   </div>
 
   <div id="auth-panel" class="auth-panel hidden">
-    <p class="eyebrow">ANKIWEB</p>
+    <p class="eyebrow">SYNC SERVER</p>
     <h2>Sign in</h2>
-    <label for="ankiweb-username">Email</label>
+    <label for="ankiweb-endpoint">Custom Sync Server URL (blank = AnkiWeb)</label>
+    <input id="ankiweb-endpoint" type="text" placeholder="http://192.168.x.x:8080/">
+    <label for="ankiweb-username">Username / Email</label>
     <input id="ankiweb-username" type="text" autocomplete="username">
     <label for="ankiweb-password">Password</label>
     <input id="ankiweb-password" type="password" autocomplete="current-password">

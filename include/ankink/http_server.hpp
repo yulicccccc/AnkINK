@@ -53,6 +53,7 @@ private:
   void worker_loop() noexcept;
   void wake_listener() noexcept;
   void close_wakeup_pipe() noexcept;
+  void close_collection() noexcept;
 
   std::string effective_settings_json();
   std::string set_night_mode(const std::string &value, bool &ok);

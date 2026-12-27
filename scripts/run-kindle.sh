@@ -97,6 +97,10 @@ if [ -f "$ANKINK_PID_FILE" ]; then
   if [ -n "$ANKINK_DAEMON_PID" ] && kill -0 "$ANKINK_DAEMON_PID" 2>/dev/null &&
      tr '\000' ' ' < "/proc/$ANKINK_DAEMON_PID/cmdline" 2>/dev/null | grep -q 'ankinkd'; then
     kill "$ANKINK_DAEMON_PID" 2>/dev/null || true
+    for ANKINK_WAIT in 1 2 3; do
+      kill -0 "$ANKINK_DAEMON_PID" 2>/dev/null || break
+      sleep 1
+    done
   fi
 fi
 rm -f "$ANKINK_PID_FILE"

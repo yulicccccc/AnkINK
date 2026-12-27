@@ -118,17 +118,35 @@ std::string json_string(const std::string &value) {
 class Collection::Impl {
 public:
   ~Impl() {
-    if (database_)
-      sqlite3_close(database_);
+    std::string ignored;
+    close(ignored);
+  }
+
+  bool close(std::string &error) {
+    error.clear();
+    if (!database_)
+      return true;
+    if (sqlite3_db_readonly(database_, "main") == 0) {
+      int log_frames = 0;
+      int checkpointed_frames = 0;
+      const int cp = sqlite3_wal_checkpoint_v2(
+          database_, "main", SQLITE_CHECKPOINT_TRUNCATE, &log_frames,
+          &checkpointed_frames);
+      if (cp != SQLITE_OK)
+        error = sqlite3_errmsg(database_);
+    }
+    const int rc = sqlite3_close_v2(database_);
+    if (rc != SQLITE_OK && error.empty())
+      error = sqlite3_errmsg(database_);
+    database_ = nullptr;
+    reviewed_.clear();
+    flag_overrides_.clear();
+    return error.empty();
   }
 
   bool open(const std::string &path, std::string &error) {
-    if (database_) {
-      sqlite3_close(database_);
-      database_ = nullptr;
-    }
-    reviewed_.clear();
-    flag_overrides_.clear();
+    std::string close_ignored;
+    close(close_ignored);
     const int result =
         sqlite3_open_v2(path.c_str(), &database_,
                         SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nullptr);
@@ -328,6 +346,9 @@ Collection::Collection() : impl_(std::make_unique<Impl>()) {}
 Collection::~Collection() = default;
 bool Collection::open(const std::string &path, std::string &error) {
   return impl_->open(path, error);
+}
+bool Collection::close(std::string &error) {
+  return impl_->close(error);
 }
 bool Collection::is_open() const noexcept {
   return impl_->database_ != nullptr;

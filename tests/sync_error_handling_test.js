@@ -59,4 +59,12 @@ assert(
   'media sync toggle must persist syncMedia setting via saveSetting'
 );
 
+// 6. Verify warning banner pushes content views down instead of overlapping
+assert(
+  src.includes('function syncWarningLayout()') &&
+    src.includes('show(el);\n      syncWarningLayout();') &&
+    src.includes('hide(el);\n      syncWarningLayout();'),
+  'warning() must invoke syncWarningLayout() when showing and hiding banners'
+);
+
 console.log('Sync error handling contract tests passed');

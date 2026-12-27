@@ -415,7 +415,12 @@
     if (target.scrollTop > 6) show(byId("scroll-up")); else hide(byId("scroll-up"));
     if (target.scrollTop < maximum - 6) show(byId("scroll-down")); else hide(byId("scroll-down"));
   }
-  function scheduleScrollButtonUpdate() { window.setTimeout(updateScrollButtons, 0); }
+  function scheduleScrollButtonUpdate() {
+    window.setTimeout(function () {
+      syncWarningLayout();
+      updateScrollButtons();
+    }, 0);
+  }
   function pageScroll(direction) {
     var target = activeScrollTarget(), distance, maximum;
     if (!target) return;
@@ -593,6 +598,8 @@
       el.appendChild(document.createTextNode(sticky ? message + " (Tap to dismiss)" : message));
       el.onclick = sticky ? function () { warning(""); } : null;
       show(el);
+      syncWarningLayout();
+      scheduleScrollButtonUpdate();
       if (!sticky) {
         warningTimer = window.setTimeout(function () {
           warningTimer = null;
@@ -602,8 +609,31 @@
     } else {
       el.onclick = null;
       hide(el);
+      syncWarningLayout();
+      scheduleScrollButtonUpdate();
     }
   }
+  /* WARNING_LAYOUT_BEGIN */
+  function syncWarningLayout() {
+    var banner = byId("warning");
+    var decksView = byId("decks-view");
+    var reviewView = byId("review-view");
+    var authPanel = byId("auth-panel");
+    var fullSyncPanel = byId("full-sync-panel");
+    var scrollUp = byId("scroll-up");
+    var visible = banner && banner.className.indexOf("hidden") === -1;
+    var bannerHeight = visible && banner.offsetHeight ? banner.offsetHeight : 0;
+    var contentTop = bannerHeight > 0 ? (90 + bannerHeight + 8) : 0;
+    var extra = contentTop > 92 ? (contentTop - 92) : 0;
+    var inReview = reviewView && reviewView.className.indexOf("hidden") === -1;
+    var panelTop = contentTop > 153 ? contentTop : 0;
+    if (decksView) decksView.style.top = contentTop ? contentTop + "px" : "";
+    if (reviewView) reviewView.style.top = contentTop ? contentTop + "px" : "";
+    if (authPanel) authPanel.style.top = panelTop ? panelTop + "px" : "";
+    if (fullSyncPanel) fullSyncPanel.style.top = panelTop ? panelTop + "px" : "";
+    if (scrollUp) scrollUp.style.top = extra ? ((inReview ? 225 : 145) + extra) + "px" : "";
+  }
+  /* WARNING_LAYOUT_END */
   function request(method, path, body, callback, retries) {
     var xhr = new XMLHttpRequest();
     xhr.open(method, API + path, true);

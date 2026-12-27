@@ -467,9 +467,26 @@ HttpServer::HttpServer(ServerOptions options)
 
 HttpServer::~HttpServer() {
   stop();
+  close_collection();
   if (!options_.simulator) {
     std::string ignored;
     apply_kindle_rotation("auto", ignored);
+  }
+}
+
+void HttpServer::close_collection() noexcept {
+  try {
+    std::lock_guard<std::mutex> lock(collection_mutex_);
+    if (!collection_.is_open()) return;
+    std::string close_error;
+    if (collection_.close(close_error)) {
+      std::cout << "AnkINK collection closed cleanly.\n" << std::flush;
+    } else {
+      std::cerr << "AnkINK collection close warning: "
+                << (close_error.empty() ? "unknown error" : close_error)
+                << '\n' << std::flush;
+    }
+  } catch (...) {
   }
 }
 
@@ -939,6 +956,7 @@ int HttpServer::run() {
   ::close(listener);
   for (auto &worker : workers_) if (worker.joinable()) worker.join();
   workers_.clear();
+  close_collection();
   stop_wake_fd = -1;
   close_wakeup_pipe();
   bound_port_.store(0);

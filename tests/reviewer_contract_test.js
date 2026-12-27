@@ -546,4 +546,17 @@ assert.match(frontend, /byId\("settings-dialog"\)\.onscroll = hideSettingsToolti
 assert.match(frontend, /event\.stopPropagation\(\)/);
 assert.match(frontend, /document\.onclick = function \(\) \{ hideSettingsTooltip\(\); hideCardActionsMenu\(\); \};/);
 
+// Phase 1 sync observability: preserve previous log, wire CA bundle to rustls,
+// tag Rust backend sync errors by stage, and log sanitized sync failures.
+assert.match(runKindle, /ANKINK_PREV_LOG="\$ANKINK_ROOT\/ankinkd\.prev\.log"/);
+assert.match(runKindle, /if \[ -s "\$ANKINK_LOG" \]; then[\s\S]*cp -f "\$ANKINK_LOG" "\$ANKINK_PREV_LOG"/);
+assert.match(runKindle, /export SSL_CERT_FILE="\$ANKINK_CA_BUNDLE"/);
+assert.match(backend, /\[login\]/);
+assert.match(backend, /\[normal_sync\]/);
+assert.match(backend, /\[sync_media\]/);
+assert.match(backend, /\[full_download\]/);
+assert.match(httpServer, /log_sync_event\("error", "\/api\/auth\/login"/);
+assert.match(httpServer, /log_sync_event\("error", "\/api\/sync"/);
+assert.match(httpServer, /log_sync_event\("error", "\/api\/sync\/full-download"/);
+
 console.log("reviewer contract tests passed");

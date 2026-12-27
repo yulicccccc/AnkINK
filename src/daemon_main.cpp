@@ -45,7 +45,11 @@ int main(int argc, char **argv) {
         if (::setenv("ANKINK_DATA_DIR", value.c_str(), 1) != 0)
           throw std::runtime_error("could not set AnkINK data directory");
       }
-      else if (argument == "--ca-bundle") options.ca_bundle_path = value;
+      else if (argument == "--ca-bundle") {
+        options.ca_bundle_path = value;
+        if (!value.empty() && ::setenv("SSL_CERT_FILE", value.c_str(), 0) != 0)
+          throw std::runtime_error("could not set SSL_CERT_FILE");
+      }
       else if (argument == "--port") {
         const long port = std::stol(value);
         if (port < 1 || port > 65535) throw std::runtime_error("invalid port");

@@ -8,6 +8,7 @@
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <fstream>
 #include <fcntl.h>
 #include <iostream>
@@ -184,7 +185,199 @@ std::string with_app_state(std::string body, std::uint64_t count,
                              (state_persisted ? "true" : "false"));
   return body;
 }
+void append_utf8(std::string &out, unsigned int codepoint) {
+  if (codepoint <= 0x7f) {
+    out.push_back(static_cast<char>(codepoint));
+  } else if (codepoint <= 0x7ff) {
+    out.push_back(static_cast<char>(0xc0 | (codepoint >> 6)));
+    out.push_back(static_cast<char>(0x80 | (codepoint & 0x3f)));
+  } else if (codepoint <= 0xffff) {
+    out.push_back(static_cast<char>(0xe0 | (codepoint >> 12)));
+    out.push_back(static_cast<char>(0x80 | ((codepoint >> 6) & 0x3f)));
+    out.push_back(static_cast<char>(0x80 | (codepoint & 0x3f)));
+  } else {
+    out.push_back('?');
+  }
+}
+std::string extract_json_field(const std::string &json, const char *field) {
+  const std::string needle = std::string("\"") + field + "\"";
+  std::size_t pos = json.find(needle);
+  while (pos != std::string::npos) {
+    std::size_t cursor = pos + needle.size();
+    while (cursor < json.size() &&
+           (json[cursor] == ' ' || json[cursor] == '\t' ||
+            json[cursor] == '\r' || json[cursor] == '\n'))
+      ++cursor;
+    if (cursor < json.size() && json[cursor] == ':') {
+      ++cursor;
+      while (cursor < json.size() &&
+             (json[cursor] == ' ' || json[cursor] == '\t' ||
+              json[cursor] == '\r' || json[cursor] == '\n'))
+        ++cursor;
+      if (cursor < json.size() && json[cursor] == '"') {
+        ++cursor;
+        std::string result;
+        while (cursor < json.size()) {
+          const char c = json[cursor++];
+          if (c == '"') return result;
+          if (c != '\\' || cursor >= json.size()) {
+            result.push_back(c);
+            continue;
+          }
+          const char esc = json[cursor++];
+          switch (esc) {
+          case '"': result.push_back('"'); break;
+          case '\\': result.push_back('\\'); break;
+          case '/': result.push_back('/'); break;
+          case 'b': result.push_back('\b'); break;
+          case 'f': result.push_back('\f'); break;
+          case 'n': result.push_back('\n'); break;
+          case 'r': result.push_back('\r'); break;
+          case 't': result.push_back('\t'); break;
+          case 'u':
+            if (cursor + 4 <= json.size()) {
+              const int h0 = hex_value(json[cursor]);
+              const int h1 = hex_value(json[cursor + 1]);
+              const int h2 = hex_value(json[cursor + 2]);
+              const int h3 = hex_value(json[cursor + 3]);
+              if (h0 >= 0 && h1 >= 0 && h2 >= 0 && h3 >= 0) {
+                const unsigned int cp =
+                    static_cast<unsigned int>((h0 << 12) | (h1 << 8) | (h2 << 4) | h3);
+                append_utf8(result, cp);
+                cursor += 4;
+                break;
+              }
+            }
+            result.push_back('?');
+            break;
+          default:
+            result.push_back(esc);
+            break;
+          }
+        }
+        return result;
+      }
+      return {};
+    }
+    pos = json.find(needle, pos + needle.size());
+  }
+  return {};
+}
+bool is_ascii_word(char c) {
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+         (c >= '0' && c <= '9') || c == '_';
+}
+char ascii_lower(char c) {
+  return (c >= 'A' && c <= 'Z') ? static_cast<char>(c + 32) : c;
+}
+bool starts_with_ci(const std::string &text, std::size_t pos, const char *key,
+                    std::size_t key_len) {
+  if (pos + key_len > text.size()) return false;
+  for (std::size_t i = 0; i < key_len; ++i)
+    if (ascii_lower(text[pos + i]) != key[i]) return false;
+  return true;
+}
+bool is_value_delim(char c) {
+  return c == ' ' || c == '&' || c == ',' || c == ';' ||
+         c == ')' || c == ']' || c == '}';
+}
+std::string utc_iso8601_now() {
+  const std::time_t now = std::time(nullptr);
+  struct tm utc{};
+  ::gmtime_r(&now, &utc);
+  char buffer[32];
+  const std::size_t len = std::strftime(buffer, sizeof(buffer),
+                                        "%Y-%m-%dT%H:%M:%SZ", &utc);
+  return len ? std::string(buffer, len) : std::string("unknown");
+}
+void log_sync_event(const char *level, const char *endpoint,
+                    std::int64_t elapsed_ms, const std::string &detail) {
+  std::cerr << '[' << utc_iso8601_now() << "] AnkINK sync " << level
+            << " (" << endpoint << ", " << elapsed_ms << "ms): "
+            << sanitize_sync_log_message(detail) << '\n';
+  std::cerr.flush();
+}
 } // namespace
+
+std::string sanitize_sync_log_message(const std::string &raw) {
+  std::string normalized;
+  normalized.reserve(raw.size());
+  bool prev_space = false;
+  for (const unsigned char ch : raw) {
+    if (ch < 0x20 || ch == 0x7f || ch == ' ') {
+      if (!prev_space && !normalized.empty()) {
+        normalized.push_back(' ');
+        prev_space = true;
+      }
+    } else {
+      normalized.push_back(static_cast<char>(ch));
+      prev_space = false;
+    }
+  }
+  while (!normalized.empty() && normalized.back() == ' ')
+    normalized.pop_back();
+
+  static const char *const kSensitiveKeys[] = {
+      "authorization", "host_key", "host-key", "password",
+      "passwd",        "bearer",   "secret",   "token",
+      "hkey",
+  };
+  std::string redacted;
+  redacted.reserve(normalized.size());
+  std::size_t i = 0;
+  while (i < normalized.size()) {
+    bool matched = false;
+    const bool at_boundary = (i == 0) || !is_ascii_word(normalized[i - 1]);
+    if (at_boundary) {
+      for (const char *key : kSensitiveKeys) {
+        const std::size_t key_len = std::strlen(key);
+        if (!starts_with_ci(normalized, i, key, key_len)) continue;
+        const bool is_bearer = (std::strcmp(key, "bearer") == 0);
+        const bool is_auth = (std::strcmp(key, "authorization") == 0);
+        std::size_t cur = i + key_len;
+        while (cur < normalized.size() && normalized[cur] == ' ') ++cur;
+        bool has_sep = false;
+        if (cur < normalized.size() &&
+            (normalized[cur] == '=' || normalized[cur] == ':')) {
+          has_sep = true;
+          ++cur;
+          while (cur < normalized.size() && normalized[cur] == ' ') ++cur;
+        } else if (is_bearer && cur > i + key_len && cur < normalized.size()) {
+          has_sep = true;
+        }
+        if (!has_sep) continue;
+        if (is_auth && starts_with_ci(normalized, cur, "bearer ", 7)) {
+          cur += 7;
+          while (cur < normalized.size() && normalized[cur] == ' ') ++cur;
+          redacted.append(normalized.substr(i, cur - i));
+        } else {
+          redacted.append(normalized.substr(i, cur - i));
+        }
+        if (cur < normalized.size() &&
+            (normalized[cur] == '"' || normalized[cur] == '\'')) {
+          const char quote = normalized[cur++];
+          while (cur < normalized.size() && normalized[cur] != quote) ++cur;
+          if (cur < normalized.size()) ++cur;
+        } else {
+          while (cur < normalized.size() && !is_value_delim(normalized[cur]))
+            ++cur;
+        }
+        redacted.append("[REDACTED]");
+        i = cur;
+        matched = true;
+        break;
+      }
+    }
+    if (!matched) redacted.push_back(normalized[i++]);
+  }
+
+  constexpr std::size_t kMaxLen = 512;
+  static const char kSuffix[] = "... [truncated]";
+  constexpr std::size_t kSuffixLen = sizeof(kSuffix) - 1;
+  if (redacted.size() > kMaxLen)
+    redacted = redacted.substr(0, kMaxLen - kSuffixLen) + kSuffix;
+  return redacted;
+}
 
 HttpServer::HttpServer(ServerOptions options)
     : options_(std::move(options)),
@@ -427,7 +620,18 @@ void HttpServer::handle_client(int client) noexcept {
       if (username.empty() || password.empty())
         throw std::runtime_error("username and password are required");
       const std::string body = collection_call([this, &username, &password] {
-        return collection_.login_json(username, password);
+        const auto started = std::chrono::steady_clock::now();
+        std::string result = collection_.login_json(username, password);
+        const auto elapsed_ms =
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - started)
+                .count();
+        if (json_type(result, "error")) {
+          const std::string msg = extract_json_field(result, "message");
+          log_sync_event("error", "/api/auth/login", elapsed_ms,
+                         msg.empty() ? "unknown error" : msg);
+        }
+        return result;
       });
       respond(client, 200, "OK", "application/json; charset=utf-8", body);
     } else if (request.method == "POST" && request.target == "/api/auth/logout") {
@@ -435,19 +639,49 @@ void HttpServer::handle_client(int client) noexcept {
       respond(client, 200, "OK", "application/json; charset=utf-8", body);
     } else if (request.method == "POST" && request.target == "/api/sync") {
       const std::string body = collection_call([this] {
+        const auto started = std::chrono::steady_clock::now();
         std::string result = collection_.sync_json();
+        const auto elapsed_ms =
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - started)
+                .count();
+        if (json_type(result, "error")) {
+          const std::string msg = extract_json_field(result, "message");
+          log_sync_event("error", "/api/sync", elapsed_ms,
+                         msg.empty() ? "unknown error" : msg);
+        } else if (json_type(result, "sync") &&
+                   result.find(R"("required":"full")") != std::string::npos) {
+          log_sync_event("notice", "/api/sync", elapsed_ms,
+                         "full sync required");
+        }
         const bool completed = json_type(result, "sync") &&
           result.find(R"("required":"none")") != std::string::npos;
         const bool persisted = !completed || app_state_.record_sync();
+        if (!persisted)
+          log_sync_event("warning", "/api/sync", elapsed_ms,
+                         "local state persistence failed");
         return with_app_state(std::move(result), app_state_.pending_reviews(),
                               persisted);
       });
       respond(client, 200, "OK", "application/json; charset=utf-8", body);
     } else if (request.method == "POST" && request.target == "/api/sync/full-download") {
       const std::string body = collection_call([this] {
+        const auto started = std::chrono::steady_clock::now();
         std::string result = collection_.full_download_json();
+        const auto elapsed_ms =
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - started)
+                .count();
+        if (json_type(result, "error")) {
+          const std::string msg = extract_json_field(result, "message");
+          log_sync_event("error", "/api/sync/full-download", elapsed_ms,
+                         msg.empty() ? "unknown error" : msg);
+        }
         const bool completed = json_type(result, "sync");
         const bool persisted = !completed || app_state_.record_sync();
+        if (!persisted)
+          log_sync_event("warning", "/api/sync/full-download", elapsed_ms,
+                         "local state persistence failed");
         return with_app_state(std::move(result), app_state_.pending_reviews(),
                               persisted);
       });

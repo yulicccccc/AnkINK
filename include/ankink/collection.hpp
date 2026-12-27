@@ -16,6 +16,7 @@ public:
   Collection &operator=(const Collection &) = delete;
 
   bool open(const std::string &path, std::string &error);
+  bool close(std::string &error);
   [[nodiscard]] bool is_open() const noexcept;
   [[nodiscard]] bool is_authenticated() const noexcept;
   [[nodiscard]] std::string path() const;

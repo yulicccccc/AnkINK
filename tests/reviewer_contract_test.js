@@ -570,4 +570,55 @@ assert.match(backend, /pub extern "C" fn ankink_anki_full_download_with_options/
 assert.match(httpServer, /request\.target == "\/api\/sync\/media"/);
 assert.match(httpServer, /check_storage_preflight\(/);
 
+// Phase 1-3: Sticky #warning banner non-overlap layout and clean SQLite WAL shutdown.
+assert.match(appCss, /\.warning\s*{[^}]*top:\s*90px;[^}]*word-wrap:\s*break-word;/);
+{
+  const warningLayoutMatch = frontend.match(
+    /\/\* WARNING_LAYOUT_BEGIN \*\/([\s\S]*?)\/\* WARNING_LAYOUT_END \*\//);
+  assert.ok(warningLayoutMatch, "missing warning layout test boundary");
+  const elements = {
+    warning: { className: "warning", offsetHeight: 68, style: {} },
+    "decks-view": { className: "", style: {} },
+    "review-view": { className: "hidden", style: {} },
+    "auth-panel": { className: "auth-panel hidden", style: {} },
+    "full-sync-panel": { className: "auth-panel hidden", style: {} },
+    "scroll-up": { className: "scroll-button scroll-up", style: {} }
+  };
+  const context = {
+    byId: function (name) { return elements[name] || null; }
+  };
+  vm.createContext(context);
+  vm.runInContext(warningLayoutMatch[1], context);
+  context.syncWarningLayout();
+  assert.equal(elements["decks-view"].style.top, "166px",
+    "decks view must shift below visible warning banner (90 + 68 + 8)");
+  assert.equal(elements["review-view"].style.top, "166px",
+    "review view and Decks toolbar must shift below visible warning banner");
+  assert.equal(elements["auth-panel"].style.top, "166px",
+    "auth panel must shift below tall warning banner");
+  assert.equal(elements["scroll-up"].style.top, "219px",
+    "decks scroll-up button shifts by the warning delta");
+
+  elements["review-view"].className = "";
+  context.syncWarningLayout();
+  assert.equal(elements["scroll-up"].style.top, "299px",
+    "review scroll-up button shifts from its 225px baseline by the warning delta");
+
+  elements.warning.className = "warning hidden";
+  context.syncWarningLayout();
+  assert.equal(elements["decks-view"].style.top, "");
+  assert.equal(elements["review-view"].style.top, "");
+  assert.equal(elements["auth-panel"].style.top, "");
+  assert.equal(elements["full-sync-panel"].style.top, "");
+  assert.equal(elements["scroll-up"].style.top, "");
+}
+assert.match(backend, /fn close\(&mut self\)/);
+assert.match(backend, /PRAGMA wal_checkpoint\(TRUNCATE\)/);
+assert.match(backend, /collection[\s\S]*\.close\(None\)/);
+assert.match(backend, /impl Drop for AnkinkAnkiBackend/);
+assert.match(backend, /pub extern "C" fn ankink_anki_close/);
+assert.match(httpServer, /void HttpServer::close_collection\(\)/);
+assert.match(httpServer, /AnkINK collection closed cleanly\./);
+assert.match(runKindle, /for ANKINK_WAIT in 1 2 3;/);
+
 console.log("reviewer contract tests passed");

@@ -140,11 +140,54 @@ int main() {
             "answer was not acknowledged");
     require(collection.next_card_json(42).find("complete") != std::string::npos,
             "answered card was not retired");
+
+    require(collection.is_open(), "collection should report open before close");
+    require(collection.close(error), "collection.close() should succeed");
+    require(error.empty(), "collection.close() should leave error empty");
+    require(!collection.is_open(), "collection should report closed after close");
+    require(collection.close(error), "collection.close() should be idempotent");
+
+    // Verify clean open/close on a WAL-mode database preserves SQLite integrity.
+    require(sqlite3_open(path.c_str(), &database) == SQLITE_OK,
+            "could not reopen test collection for WAL check");
+    execute(database, "PRAGMA journal_mode=WAL");
+    execute(database, "INSERT INTO decks VALUES(43, 'WAL Check')");
+    sqlite3_close(database);
+    database = nullptr;
+
+    require(collection.open(path.string(), error),
+            "could not open WAL-mode test collection");
+    require(collection.decks_json().find("WAL Check") != std::string::npos,
+            "WAL deck entry should be readable");
+    require(collection.close(error),
+            "closing WAL-mode test collection should succeed");
+    require(!collection.is_open(),
+            "WAL-mode test collection should be closed");
+
+    require(sqlite3_open(path.c_str(), &database) == SQLITE_OK,
+            "could not reopen collection for integrity check");
+    sqlite3_stmt *integrity = nullptr;
+    require(sqlite3_prepare_v2(database, "PRAGMA integrity_check", -1,
+                               &integrity, nullptr) == SQLITE_OK,
+            "could not prepare integrity check");
+    require(sqlite3_step(integrity) == SQLITE_ROW,
+            "integrity check returned no row");
+    const unsigned char *integrity_text = sqlite3_column_text(integrity, 0);
+    require(integrity_text && std::strcmp(reinterpret_cast<const char *>(integrity_text), "ok") == 0,
+            "SQLite integrity check failed after clean close");
+    sqlite3_finalize(integrity);
+    sqlite3_close(database);
+    database = nullptr;
+
     std::filesystem::remove(path);
+    std::filesystem::remove(path.string() + "-wal");
+    std::filesystem::remove(path.string() + "-shm");
     std::cout << "AnkINK collection tests passed\n";
     return EXIT_SUCCESS;
   } catch (const std::exception &error) {
     std::filesystem::remove(path);
+    std::filesystem::remove(path.string() + "-wal");
+    std::filesystem::remove(path.string() + "-shm");
     std::cerr << "Test failure: " << error.what() << '\n';
     return EXIT_FAILURE;
   }

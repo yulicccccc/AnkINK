@@ -103,7 +103,26 @@ public:
       ankink_anki_string_free(
           ankink_anki_set_host_key(backend_, key.c_str()));
   }
-  ~Impl() { ankink_anki_backend_free(backend_); }
+  ~Impl() {
+    std::string ignored;
+    close(ignored);
+    ankink_anki_backend_free(backend_);
+  }
+
+  bool close(std::string &error) {
+    error.clear();
+    if (!backend_ || !open_) {
+      open_ = false;
+      return true;
+    }
+    const std::string response = take_json(ankink_anki_close(backend_));
+    open_ = false;
+    if (response.find(R"("type":"error")") != std::string::npos) {
+      error = response;
+      return false;
+    }
+    return true;
+  }
 
   bool open(const std::string &path, std::string &error) {
     path_.clear();
@@ -129,6 +148,10 @@ Collection::~Collection() = default;
 
 bool Collection::open(const std::string &path, std::string &error) {
   return impl_->open(path, error);
+}
+
+bool Collection::close(std::string &error) {
+  return impl_->close(error);
 }
 
 bool Collection::is_open() const noexcept { return impl_->open_; }

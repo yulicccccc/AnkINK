@@ -3,6 +3,7 @@
 #include "ankink/update_checker.hpp"
 
 #include <arpa/inet.h>
+#include <sqlite3.h>
 #include <atomic>
 #include <chrono>
 #include <csignal>
@@ -431,6 +432,63 @@ void media_sync_setting_and_storage_preflight() {
   remove_state_directory(configured.data_dir);
 }
 
+void clean_shutdown_closes_collection() {
+  auto configured = options();
+  const std::string collection_path =
+      "/tmp/ankink-http-shutdown-test-" +
+      std::to_string(static_cast<long long>(::getpid())) + ".anki2";
+  ::unlink(collection_path.c_str());
+  ::unlink((collection_path + "-wal").c_str());
+  ::unlink((collection_path + "-shm").c_str());
+
+  sqlite3 *db = nullptr;
+  require(sqlite3_open(collection_path.c_str(), &db) == SQLITE_OK,
+          "create shutdown test SQLite collection");
+  char *sql_error = nullptr;
+  const int created = sqlite3_exec(
+      db,
+      "PRAGMA journal_mode=WAL;"
+      "CREATE TABLE decks(id INTEGER PRIMARY KEY, name TEXT NOT NULL);"
+      "INSERT INTO decks VALUES(1, 'Shutdown Deck');",
+      nullptr, nullptr, &sql_error);
+  if (sql_error) sqlite3_free(sql_error);
+  sqlite3_close(db);
+  require(created == SQLITE_OK, "seed shutdown test SQLite collection");
+
+  configured.collection_path = collection_path;
+  std::ostringstream captured_out;
+  auto *original_out = std::cout.rdbuf(captured_out.rdbuf());
+  try {
+    RunningServer server(configured);
+    const auto status = request(server.port(), "GET", "/api/status");
+    require(status.status == 200 &&
+                status.body.find(R"("collectionOpen":true)") !=
+                    std::string::npos,
+            "shutdown test server opened collection");
+    const auto quit = request(server.port(), "POST", "/api/quit");
+    require(quit.status == 200 &&
+                quit.body.find(R"("type":"quitting")") != std::string::npos,
+            "/api/quit acknowledges shutdown");
+    server.shutdown();
+  } catch (...) {
+    std::cout.rdbuf(original_out);
+    ::unlink(collection_path.c_str());
+    ::unlink((collection_path + "-wal").c_str());
+    ::unlink((collection_path + "-shm").c_str());
+    remove_state_directory(configured.data_dir);
+    throw;
+  }
+  std::cout.rdbuf(original_out);
+  require(captured_out.str().find("AnkINK collection closed cleanly.") !=
+              std::string::npos,
+          "HttpServer logs clean collection close on /api/quit shutdown");
+
+  ::unlink(collection_path.c_str());
+  ::unlink((collection_path + "-wal").c_str());
+  ::unlink((collection_path + "-shm").c_str());
+  remove_state_directory(configured.data_dir);
+}
+
 } // namespace
 
 int main() {
@@ -474,6 +532,7 @@ int main() {
     update_status_is_non_blocking_and_dismissible();
     sync_and_login_errors_are_logged_sanitized();
     media_sync_setting_and_storage_preflight();
+    clean_shutdown_closes_collection();
     std::cout << "http server tests passed\n";
     return 0;
   } catch (const std::exception &error) {

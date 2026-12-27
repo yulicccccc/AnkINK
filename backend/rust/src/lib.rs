@@ -92,6 +92,9 @@ impl AnkinkAnkiBackend {
     }
 
     fn open(&mut self, path: &str) -> Result<Value, String> {
+        if self.collection.is_some() {
+            let _ = self.close();
+        }
         let collection = CollectionBuilder::new(path)
             .with_desktop_media_paths()
             .build()
@@ -100,6 +103,30 @@ impl AnkinkAnkiBackend {
         self.collection_path = path.to_owned();
         self.pending = None;
         Ok(json!({"type": "opened", "path": path}))
+    }
+
+    fn close(&mut self) -> Result<Value, String> {
+        self.pending = None;
+        let Some(collection) = self.collection.take() else {
+            return Ok(json!({"type": "closed", "wasOpen": false}));
+        };
+        let checkpoint_err = match collection.storage.db().query_row(
+            "PRAGMA wal_checkpoint(TRUNCATE)",
+            [],
+            |row| row.get::<_, i64>(0),
+        ) {
+            Ok(0) => None,
+            Ok(busy) => Some(format!("wal_checkpoint busy ({busy})")),
+            Err(error) => Some(error.to_string()),
+        };
+        let close_err = collection
+            .close(None)
+            .err()
+            .map(|error| error.to_string());
+        if let Some(error) = close_err.or(checkpoint_err) {
+            return Err(format!("[close] {error}"));
+        }
+        Ok(json!({"type": "closed", "wasOpen": true}))
     }
 
     fn decks(&mut self) -> Result<Value, String> {
@@ -478,6 +505,12 @@ impl AnkinkAnkiBackend {
     }
 }
 
+impl Drop for AnkinkAnkiBackend {
+    fn drop(&mut self) {
+        let _ = self.close();
+    }
+}
+
 fn json_string(result: Result<Value, String>) -> *mut c_char {
     let value = match result {
         Ok(value) => value,
@@ -533,6 +566,11 @@ pub extern "C" fn ankink_anki_open(
         let path = required_string(path, "collection path")?;
         backend.open(&path)
     })
+}
+
+#[no_mangle]
+pub extern "C" fn ankink_anki_close(backend: *mut AnkinkAnkiBackend) -> *mut c_char {
+    ffi_json(backend, AnkinkAnkiBackend::close)
 }
 
 #[no_mangle]

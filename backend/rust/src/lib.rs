@@ -375,7 +375,7 @@ impl AnkinkAnkiBackend {
         Ok(json!({"type": "signed-out"}))
     }
 
-    fn sync(&mut self) -> Result<Value, String> {
+    fn sync(&mut self, include_media: bool) -> Result<Value, String> {
         let auth = self
             .sync_auth
             .clone()
@@ -405,7 +405,7 @@ impl AnkinkAnkiBackend {
                 download_ok,
             } => ("full", upload_ok, download_ok),
         };
-        let media_synced = required == "none";
+        let media_synced = required == "none" && include_media;
         if media_synced {
             self.sync_media()
                 .map_err(|error| format!("[sync_media] {error}"))?;
@@ -420,6 +420,12 @@ impl AnkinkAnkiBackend {
             "newEndpoint": output.new_endpoint,
             "mediaSynced": media_synced
         }))
+    }
+
+    fn sync_media_json(&mut self) -> Result<Value, String> {
+        self.sync_media()
+            .map_err(|error| format!("[sync_media] {error}"))?;
+        Ok(json!({"type": "sync-media", "mediaSynced": true}))
     }
 
     fn sync_media(&mut self) -> Result<(), String> {
@@ -440,7 +446,7 @@ impl AnkinkAnkiBackend {
             .map_err(|error| error.to_string())
     }
 
-    fn full_download(&mut self) -> Result<Value, String> {
+    fn full_download(&mut self, include_media: bool) -> Result<Value, String> {
         let auth = self
             .sync_auth
             .clone()
@@ -464,9 +470,11 @@ impl AnkinkAnkiBackend {
         }
         result?;
         self.pending = None;
-        self.sync_media()
-            .map_err(|error| format!("[sync_media] {error}"))?;
-        Ok(json!({"type": "sync", "required": "none", "fullDownload": true, "mediaSynced": true}))
+        if include_media {
+            self.sync_media()
+                .map_err(|error| format!("[sync_media] {error}"))?;
+        }
+        Ok(json!({"type": "sync", "required": "none", "fullDownload": true, "mediaSynced": include_media}))
     }
 }
 
@@ -620,14 +628,35 @@ pub extern "C" fn ankink_anki_logout(backend: *mut AnkinkAnkiBackend) -> *mut c_
 
 #[no_mangle]
 pub extern "C" fn ankink_anki_sync(backend: *mut AnkinkAnkiBackend) -> *mut c_char {
-    ffi_json(backend, AnkinkAnkiBackend::sync)
+    ffi_json(backend, |backend| backend.sync(true))
+}
+
+#[no_mangle]
+pub extern "C" fn ankink_anki_sync_with_options(
+    backend: *mut AnkinkAnkiBackend,
+    include_media: i32,
+) -> *mut c_char {
+    ffi_json(backend, |backend| backend.sync(include_media != 0))
+}
+
+#[no_mangle]
+pub extern "C" fn ankink_anki_sync_media(backend: *mut AnkinkAnkiBackend) -> *mut c_char {
+    ffi_json(backend, AnkinkAnkiBackend::sync_media_json)
 }
 
 #[no_mangle]
 pub extern "C" fn ankink_anki_full_download(
     backend: *mut AnkinkAnkiBackend,
 ) -> *mut c_char {
-    ffi_json(backend, AnkinkAnkiBackend::full_download)
+    ffi_json(backend, |backend| backend.full_download(true))
+}
+
+#[no_mangle]
+pub extern "C" fn ankink_anki_full_download_with_options(
+    backend: *mut AnkinkAnkiBackend,
+    include_media: i32,
+) -> *mut c_char {
+    ffi_json(backend, |backend| backend.full_download(include_media != 0))
 }
 
 #[no_mangle]

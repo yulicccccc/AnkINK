@@ -23,25 +23,25 @@
 
 ## Completed in Phase 1 (Host-Tested; Pending PW3 Verification)
 
-1. **Sanitized Sync Error Logging** — `src/http_server.cpp` logs UTC timestamp, endpoint, elapsed ms, and redacted/truncated error messages for `/api/auth/login`, `/api/sync`, and `/api/sync/full-download`.
-2. **Rust Stage Tags** — `backend/rust/src/lib.rs` prefixes errors with `[login]`, `[normal_sync]`, `[sync_endpoint]`, `[sync_media]`, `[full_download]`, and `[reopen_collection]`.
-3. **Log Retention & `SSL_CERT_FILE` Injection** — `scripts/run-kindle.sh` preserves non-empty `ankinkd.log` to `ankinkd.prev.log`, exports `SSL_CERT_FILE="$ANKINK_CA_BUNDLE"`, and `src/daemon_main.cpp` sets `SSL_CERT_FILE` from `--ca-bundle` (`overwrite = 0`). `diag.sh` captures the last 200 lines of `ankinkd.prev.log`.
-4. **GitHub Actions ARMEL Build Pipeline** — `.github/workflows/kindle-armel.yml` runs host tests (`ctest`, Node contract tests, shell/LF checks) and Docker `KINDLE_ABI=armel` cross-build with `validate-kindle-runtime.sh` (uploads 14-day workflow artifact; never auto-publishes releases).
+1. **Sanitized Sync Error Logging** — `src/http_server.cpp` logs UTC timestamp, endpoint, elapsed ms, and redacted/truncated error messages for `/api/auth/login`, `/api/sync`, `/api/sync/media`, and `/api/sync/full-download`. *(Merged via PR #1)*
+2. **Rust Stage Tags** — `backend/rust/src/lib.rs` prefixes errors with `[login]`, `[normal_sync]`, `[sync_endpoint]`, `[sync_media]`, `[full_download]`, and `[reopen_collection]`. *(Merged via PR #1)*
+3. **Log Retention & `SSL_CERT_FILE` Injection** — `scripts/run-kindle.sh` preserves non-empty `ankinkd.log` to `ankinkd.prev.log`, exports `SSL_CERT_FILE="$ANKINK_CA_BUNDLE"`, and `src/daemon_main.cpp` sets `SSL_CERT_FILE` from `--ca-bundle` (`overwrite = 0`). `diag.sh` captures the last 200 lines of `ankinkd.prev.log`. *(Merged via PR #1)*
+4. **GitHub Actions ARMEL Build Pipeline** — `.github/workflows/kindle-armel.yml` passed both `Host Tests & Contract Checks` and `Kindle Docker Cross-Build (armel)` on PR #1 (`bb65746`), uploading a validated 14-day ARMEL runtime artifact.
+5. **Decoupled Optional Media Sync + Storage Free-Space Preflight** — `syncMedia` setting (default `false`), `POST /api/sync/media`, Settings UI toggle & **Sync media now** button (strict ES5), and `statvfs`-based preflight (≥ 200 MB collection storage, ≥ 15 MB data dir) before media sync or full download. *(Implemented & host-tested; pending CI & PW3 verification)*
 
 ## Files That Must NOT Be Regressed
 
 - `scripts/run-kindle.sh` (storage/credential split, log rotation, `SSL_CERT_FILE`)
-- `assets/app-settings.js` (ES5-only; `syncError`, sticky `warning`, `loadDecks(preserveWarning)`)
+- `assets/app-settings.js` (ES5-only; `syncError`, sticky `warning`, `loadDecks(preserveWarning)`, `syncMedia` / `syncMediaNow`)
 - `LICENSE`, `SOURCE.md`, `THIRD_PARTY_NOTICES.md`, `LICENSES/`
 
 ## Known Open Issues & Risks
 
-1. **Online `Sync failed` on PW3**: Logging & `SSL_CERT_FILE` fix implemented; pending PW3 on-device reproduction/verification with `#warning` text and `diag.txt`.
+1. **Online `Sync failed` on PW3**: Logging, `SSL_CERT_FILE`, and decoupled media sync implemented; pending PW3 on-device verification with the ARMEL build artifact.
 2. **Sticky `#warning` banner overlap**: Simulator screenshot confirmed `#warning` overlaps the `« Decks` / deck title row when not dismissed (upstream `app.css` positioning).
-3. **GitHub Actions ARMEL CI verification**: Workflow added in `.github/workflows/kindle-armel.yml`; pending first cloud run validation.
 
 ## Next Phase (Phase 1) Top Engineering Tasks
 
-1. **PW3 Sync Root-Cause Capture & Fix** — verify sync behavior with `SSL_CERT_FILE` and collect stage-tagged error logs if failure persists.
-2. **Optional / Decoupled Media Sync + Storage Preflight** — decouple `sync_media()` from `normal_sync()` in `backend/rust/src/lib.rs`, add `syncMedia` setting and `/mnt/us` free-space preflight.
-3. **Clean SQLite Shutdown** — ensure clean WAL checkpoint on `ankinkd` exit / `SIGTERM` before USB mount.
+1. **PW3 Sync On-Device Verification** — deploy the validated ARMEL artifact (or `ankink.sh`) on PW3 and verify fast card-only sync (`syncMedia=false`) + stage-tagged logging.
+2. **Clean SQLite Shutdown** — ensure clean WAL checkpoint on `ankinkd` exit / `SIGTERM` before USB mount.
+3. **Fix Sticky `#warning` CSS Overlap** — prevent `#warning` from covering the `« Decks` / deck title bar in `assets/app.css`.

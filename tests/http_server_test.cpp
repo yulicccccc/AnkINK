@@ -10,6 +10,7 @@
 #include <future>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <netinet/in.h>
 #include <sstream>
 #include <stdexcept>
@@ -352,6 +353,84 @@ void sync_and_login_errors_are_logged_sanitized() {
           "login credentials are never written to stderr logs");
 }
 
+void media_sync_setting_and_storage_preflight() {
+  std::string preflight_error;
+  require(ankink::check_storage_preflight(
+              "/tmp/ankink-preflight-test/collection.anki2", "/tmp",
+              1024ULL, 1024ULL, preflight_error) &&
+              preflight_error.empty(),
+          "storage preflight passes when free space exceeds threshold");
+  require(!ankink::check_storage_preflight(
+              "/tmp/ankink-preflight-test/collection.anki2", "/tmp",
+              std::numeric_limits<std::uint64_t>::max(), 0, preflight_error) &&
+              preflight_error.find("[storage_preflight]") != std::string::npos,
+          "storage preflight fails with actionable message when collection storage is low");
+
+  auto configured = options();
+  configured.min_collection_free_bytes =
+      std::numeric_limits<std::uint64_t>::max();
+  {
+    RunningServer server(configured);
+    const auto defaults = request(server.port(), "GET", "/api/settings");
+    require(defaults.status == 200 &&
+                defaults.body.find(R"("syncMedia":false)") != std::string::npos,
+            "syncMedia defaults to false");
+    require(request(server.port(), "POST", "/api/settings",
+                    "key=syncMedia&value=yes").status == 400,
+            "reject invalid syncMedia value");
+
+    // Default card-only sync (syncMedia=0) bypasses media storage preflight.
+    const auto card_only = request(server.port(), "POST", "/api/sync");
+    require(card_only.status == 200 &&
+                card_only.body.find("[storage_preflight]") ==
+                    std::string::npos &&
+                card_only.body.find("This build does not include AnkiWeb sync") !=
+                    std::string::npos,
+            "card-only sync is decoupled from media storage preflight");
+
+    // Dedicated /api/sync/media and full-download enforce storage preflight.
+    const auto media_blocked =
+        request(server.port(), "POST", "/api/sync/media");
+    require(media_blocked.status == 200 &&
+                media_blocked.body.find("[storage_preflight]") !=
+                    std::string::npos,
+            "/api/sync/media enforces storage preflight");
+    const auto full_blocked =
+        request(server.port(), "POST", "/api/sync/full-download");
+    require(full_blocked.status == 200 &&
+                full_blocked.body.find("[storage_preflight]") !=
+                    std::string::npos,
+            "/api/sync/full-download enforces storage preflight");
+
+    // Enabling syncMedia persists and triggers preflight on /api/sync.
+    require(request(server.port(), "POST", "/api/settings",
+                    "key=syncMedia&value=1").status == 200,
+            "enable syncMedia setting");
+    const auto with_media_blocked =
+        request(server.port(), "POST", "/api/sync");
+    require(with_media_blocked.status == 200 &&
+                with_media_blocked.body.find("[storage_preflight]") !=
+                    std::string::npos,
+            "/api/sync enforces storage preflight when syncMedia is enabled");
+  }
+  {
+    configured.min_collection_free_bytes = 1024ULL;
+    configured.min_data_free_bytes = 1024ULL;
+    RunningServer server(configured);
+    const auto restored = request(server.port(), "GET", "/api/settings");
+    require(restored.body.find(R"("syncMedia":true)") != std::string::npos,
+            "syncMedia setting persists across restarts");
+    const auto media_reaches_backend =
+        request(server.port(), "POST", "/api/sync/media");
+    require(media_reaches_backend.status == 200 &&
+                media_reaches_backend.body.find(
+                    "This build does not include AnkiWeb sync") !=
+                    std::string::npos,
+            "/api/sync/media reaches collection backend when preflight passes");
+  }
+  remove_state_directory(configured.data_dir);
+}
+
 } // namespace
 
 int main() {
@@ -394,6 +473,7 @@ int main() {
             "strict semantic update version comparison");
     update_status_is_non_blocking_and_dismissible();
     sync_and_login_errors_are_logged_sanitized();
+    media_sync_setting_and_storage_preflight();
     std::cout << "http server tests passed\n";
     return 0;
   } catch (const std::exception &error) {

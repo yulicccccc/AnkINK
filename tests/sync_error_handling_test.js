@@ -47,4 +47,16 @@ assert(
   'sync error paths must set syncError and show sticky warning'
 );
 
+// 5. Verify decoupled media sync setting and dedicated /api/sync/media action
+assert(src.includes('var syncMedia = false;'), 'syncMedia must default to false');
+assert(
+  src.includes('function syncMediaNow(done)') &&
+    src.includes('request("POST", "/api/sync/media"'),
+  'syncMediaNow must invoke dedicated /api/sync/media endpoint'
+);
+assert(
+  src.includes('saveSetting("syncMedia", syncMedia ? "1" : "0")'),
+  'media sync toggle must persist syncMedia setting via saveSetting'
+);
+
 console.log('Sync error handling contract tests passed');

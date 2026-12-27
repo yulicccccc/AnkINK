@@ -559,4 +559,15 @@ assert.match(httpServer, /log_sync_event\("error", "\/api\/auth\/login"/);
 assert.match(httpServer, /log_sync_event\("error", "\/api\/sync"/);
 assert.match(httpServer, /log_sync_event\("error", "\/api\/sync\/full-download"/);
 
+// Phase 1-2: Decoupled optional media sync & storage free-space preflight.
+assert.match(index, /id="sync-media-toggle"/);
+assert.match(index, /id="settings-sync-media"/);
+assert.match(frontend, /function syncMediaNow\(done\)/);
+assert.match(backend, /fn sync\(&mut self, include_media: bool\)/);
+assert.match(backend, /pub extern "C" fn ankink_anki_sync_with_options/);
+assert.match(backend, /pub extern "C" fn ankink_anki_sync_media/);
+assert.match(backend, /pub extern "C" fn ankink_anki_full_download_with_options/);
+assert.match(httpServer, /request\.target == "\/api\/sync\/media"/);
+assert.match(httpServer, /check_storage_preflight\(/);
+
 console.log("reviewer contract tests passed");

@@ -361,10 +361,13 @@ std::string Collection::login_json(const std::string &, const std::string &) {
 std::string Collection::logout_json() {
   return R"({"type":"error","message":"This build does not include AnkiWeb sync"})";
 }
-std::string Collection::sync_json() {
+std::string Collection::sync_json(bool) {
   return R"({"type":"error","message":"This build does not include AnkiWeb sync"})";
 }
-std::string Collection::full_download_json() {
+std::string Collection::sync_media_json() {
+  return R"({"type":"error","message":"This build does not include AnkiWeb sync"})";
+}
+std::string Collection::full_download_json(bool) {
   return R"({"type":"error","message":"This build does not include AnkiWeb sync"})";
 }
 

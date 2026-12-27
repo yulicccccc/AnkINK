@@ -33,8 +33,9 @@ public:
   [[nodiscard]] std::string login_json(const std::string &username,
                                        const std::string &password);
   [[nodiscard]] std::string logout_json();
-  [[nodiscard]] std::string sync_json();
-  [[nodiscard]] std::string full_download_json();
+  [[nodiscard]] std::string sync_json(bool include_media = true);
+  [[nodiscard]] std::string sync_media_json();
+  [[nodiscard]] std::string full_download_json(bool include_media = true);
 
 private:
   class Impl;

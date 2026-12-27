@@ -46,6 +46,7 @@ const settings = {
   pageButtonMode: 'normal',
   nightMode: '0',
   nightModeAvailable: false,
+  syncMedia: false,
   simulator: true
 };
 
@@ -251,8 +252,24 @@ const server = http.createServer((req, res) => {
         uploadAllowed: false,
         downloadAllowed: false,
         message: '',
-        mediaSynced: false,
+        mediaSynced: Boolean(settings.syncMedia),
         pendingReviews: 0,
+        statePersisted: true
+      });
+    }
+    if (pathname === '/api/sync/media') {
+      if (SIMULATE_SYNC_ERROR) {
+        return sendJson(res, 200, {
+          type: 'error',
+          message: '[sync_media] Simulated offline media sync error (synthetic dev fixture)',
+          pendingReviews,
+          statePersisted: true
+        });
+      }
+      return sendJson(res, 200, {
+        type: 'sync-media',
+        mediaSynced: true,
+        pendingReviews,
         statePersisted: true
       });
     }

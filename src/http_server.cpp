@@ -18,6 +18,7 @@
 #include <thread>
 #include <sys/select.h>
 #include <sys/socket.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 #include <utility>
 namespace ankink {
@@ -379,6 +380,73 @@ std::string sanitize_sync_log_message(const std::string &raw) {
   return redacted;
 }
 
+namespace {
+std::string parent_directory(const std::string &path) {
+  const auto slash = path.rfind('/');
+  if (slash == std::string::npos) return ".";
+  if (slash == 0) return "/";
+  return path.substr(0, slash);
+}
+bool query_free_bytes(const std::string &path, std::uint64_t &available) {
+  std::string probe = path.empty() ? "." : path;
+  for (int depth = 0; depth < 8; ++depth) {
+    struct statvfs stats{};
+    if (::statvfs(probe.c_str(), &stats) == 0) {
+      const std::uint64_t unit =
+          stats.f_frsize ? static_cast<std::uint64_t>(stats.f_frsize)
+                         : static_cast<std::uint64_t>(stats.f_bsize);
+      available = static_cast<std::uint64_t>(stats.f_bavail) * unit;
+      return true;
+    }
+    const std::string parent = parent_directory(probe);
+    if (parent == probe) break;
+    probe = parent;
+  }
+  return false;
+}
+std::uint64_t bytes_to_mib(std::uint64_t bytes) {
+  return bytes / (1024ULL * 1024ULL);
+}
+} // namespace
+
+bool check_storage_preflight(const std::string &collection_path,
+                             const std::string &data_dir,
+                             std::uint64_t min_collection_free_bytes,
+                             std::uint64_t min_data_free_bytes,
+                             std::string &error) {
+  if (min_collection_free_bytes > 0 && !collection_path.empty()) {
+    std::uint64_t available = 0;
+    const std::string dir = parent_directory(collection_path);
+    if (!query_free_bytes(dir, available)) {
+      error = "[storage_preflight] Unable to inspect free space for collection storage.";
+      return false;
+    }
+    if (available < min_collection_free_bytes) {
+      error = "[storage_preflight] Insufficient free space in collection storage (" +
+              std::to_string(bytes_to_mib(available)) + " MB available, " +
+              std::to_string(bytes_to_mib(min_collection_free_bytes)) +
+              " MB required). Free space on /mnt/us or disable media sync.";
+      return false;
+    }
+  }
+  if (min_data_free_bytes > 0 && !data_dir.empty()) {
+    std::uint64_t available = 0;
+    if (!query_free_bytes(data_dir, available)) {
+      error = "[storage_preflight] Unable to inspect free space for data directory.";
+      return false;
+    }
+    if (available < min_data_free_bytes) {
+      error = "[storage_preflight] Insufficient free space in data directory (" +
+              std::to_string(bytes_to_mib(available)) + " MB available, " +
+              std::to_string(bytes_to_mib(min_data_free_bytes)) +
+              " MB required).";
+      return false;
+    }
+  }
+  error.clear();
+  return true;
+}
+
 HttpServer::HttpServer(ServerOptions options)
     : options_(std::move(options)),
       display_({options_.simulator, options_.display_journal, options_.display_device}), app_state_(options_.data_dir),
@@ -638,9 +706,25 @@ void HttpServer::handle_client(int client) noexcept {
       const std::string body = collection_call([this] { return collection_.logout_json(); });
       respond(client, 200, "OK", "application/json; charset=utf-8", body);
     } else if (request.method == "POST" && request.target == "/api/sync") {
-      const std::string body = collection_call([this] {
+      const std::string media_param = form_value(request.body, "media");
+      const bool include_media =
+          media_param == "1" ? true
+          : media_param == "0" ? false
+          : (app_state_.setting("syncMedia") == "1");
+      const std::string body = collection_call([this, include_media] {
         const auto started = std::chrono::steady_clock::now();
-        std::string result = collection_.sync_json();
+        std::string result;
+        std::string preflight_error;
+        if (include_media &&
+            !check_storage_preflight(options_.collection_path, options_.data_dir,
+                                     options_.min_collection_free_bytes,
+                                     options_.min_data_free_bytes,
+                                     preflight_error)) {
+          result = std::string(R"({"type":"error","message":)") +
+                   json_string(preflight_error) + "}";
+        } else {
+          result = collection_.sync_json(include_media);
+        }
         const auto elapsed_ms =
             std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - started)
@@ -664,10 +748,48 @@ void HttpServer::handle_client(int client) noexcept {
                               persisted);
       });
       respond(client, 200, "OK", "application/json; charset=utf-8", body);
-    } else if (request.method == "POST" && request.target == "/api/sync/full-download") {
+    } else if (request.method == "POST" && request.target == "/api/sync/media") {
       const std::string body = collection_call([this] {
         const auto started = std::chrono::steady_clock::now();
-        std::string result = collection_.full_download_json();
+        std::string result;
+        std::string preflight_error;
+        if (!check_storage_preflight(options_.collection_path, options_.data_dir,
+                                     options_.min_collection_free_bytes,
+                                     options_.min_data_free_bytes,
+                                     preflight_error)) {
+          result = std::string(R"({"type":"error","message":)") +
+                   json_string(preflight_error) + "}";
+        } else {
+          result = collection_.sync_media_json();
+        }
+        const auto elapsed_ms =
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - started)
+                .count();
+        if (json_type(result, "error")) {
+          const std::string msg = extract_json_field(result, "message");
+          log_sync_event("error", "/api/sync/media", elapsed_ms,
+                         msg.empty() ? "unknown error" : msg);
+        }
+        return with_app_state(std::move(result), app_state_.pending_reviews(),
+                              true);
+      });
+      respond(client, 200, "OK", "application/json; charset=utf-8", body);
+    } else if (request.method == "POST" && request.target == "/api/sync/full-download") {
+      const bool include_media = app_state_.setting("syncMedia") == "1";
+      const std::string body = collection_call([this, include_media] {
+        const auto started = std::chrono::steady_clock::now();
+        std::string result;
+        std::string preflight_error;
+        if (!check_storage_preflight(options_.collection_path, options_.data_dir,
+                                     options_.min_collection_free_bytes,
+                                     options_.min_data_free_bytes,
+                                     preflight_error)) {
+          result = std::string(R"({"type":"error","message":)") +
+                   json_string(preflight_error) + "}";
+        } else {
+          result = collection_.full_download_json(include_media);
+        }
         const auto elapsed_ms =
             std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - started)

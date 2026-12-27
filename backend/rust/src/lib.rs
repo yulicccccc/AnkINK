@@ -353,7 +353,7 @@ impl AnkinkAnkiBackend {
                 None,
                 self.web_client.clone(),
             ))
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| format!("[login] {error}"))?;
         self.sync_auth = Some(auth);
         Ok(json!({"type": "authenticated", "username": username}))
     }
@@ -388,11 +388,11 @@ impl AnkinkAnkiBackend {
             .ok_or_else(|| "No collection is open".to_owned())?;
         let output = runtime
             .block_on(collection.normal_sync(auth, web_client))
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| format!("[normal_sync] {error}"))?;
         self.pending = None;
         if let Some(endpoint) = &output.new_endpoint {
             let endpoint = reqwest::Url::parse(endpoint)
-                .map_err(|error| format!("Invalid sync endpoint: {error}"))?;
+                .map_err(|error| format!("[sync_endpoint] Invalid sync endpoint: {error}"))?;
             if let Some(auth) = &mut self.sync_auth {
                 auth.endpoint = Some(endpoint);
             }
@@ -407,7 +407,8 @@ impl AnkinkAnkiBackend {
         };
         let media_synced = required == "none";
         if media_synced {
-            self.sync_media()?;
+            self.sync_media()
+                .map_err(|error| format!("[sync_media] {error}"))?;
         }
         Ok(json!({
             "type": "sync",
@@ -452,18 +453,19 @@ impl AnkinkAnkiBackend {
         let result = self
             .runtime
             .block_on(collection.full_download(auth, self.web_client.clone()))
-            .map_err(|error| error.to_string());
+            .map_err(|error| format!("[full_download] {error}"));
         let reopen = CollectionBuilder::new(&path)
             .with_desktop_media_paths()
             .build()
-            .map_err(|error| error.to_string());
+            .map_err(|error| format!("[reopen_collection] {error}"));
         match reopen {
             Ok(collection) => self.collection = Some(collection),
             Err(error) => return Err(error),
         }
         result?;
         self.pending = None;
-        self.sync_media()?;
+        self.sync_media()
+            .map_err(|error| format!("[sync_media] {error}"))?;
         Ok(json!({"type": "sync", "required": "none", "fullDownload": true, "mediaSynced": true}))
     }
 }

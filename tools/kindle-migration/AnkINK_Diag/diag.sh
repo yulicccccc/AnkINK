@@ -55,6 +55,12 @@ COLLECTION_DIR="/mnt/us/ankink/data"
   else
     echo "ankinkd.log not found"
   fi
+  echo "--- ankinkd.prev.log ---"
+  if [ -f /mnt/us/ankink/ankinkd.prev.log ]; then
+    tail -n 200 /mnt/us/ankink/ankinkd.prev.log 2>&1 || true
+  else
+    echo "ankinkd.prev.log not found"
+  fi
   echo "--- dmesg (filtered: oom/enospc/no space/ankink) ---"
   dmesg 2>/dev/null | grep -iE 'oom|out of memory|killed process|enospc|no space|ankink' | tail -n 50 || echo "(no matching dmesg lines)"
   echo "--- /var/log/messages (filtered: oom/enospc/no space/ankink) ---"

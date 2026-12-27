@@ -11,6 +11,7 @@
 #include <fstream>
 #include <iostream>
 #include <netinet/in.h>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <sys/socket.h>
@@ -296,6 +297,61 @@ void update_status_is_non_blocking_and_dismissible() {
   remove_state_directory(configured.data_dir);
 }
 
+void sync_and_login_errors_are_logged_sanitized() {
+  const std::string sanitized = ankink::sanitize_sync_log_message(
+      "failed\n\thkey=abc123SECRET password=\"p@ss\" token:tok_999 "
+      "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload "
+      "host-key=hk_val");
+  require(sanitized.find('\n') == std::string::npos &&
+              sanitized.find('\t') == std::string::npos,
+          "sanitized log strips control characters");
+  require(sanitized.find("abc123SECRET") == std::string::npos &&
+              sanitized.find("p@ss") == std::string::npos &&
+              sanitized.find("tok_999") == std::string::npos &&
+              sanitized.find("eyJhbGciOiJIUzI1NiJ9") == std::string::npos &&
+              sanitized.find("hk_val") == std::string::npos,
+          "sanitized log redacts sensitive fields");
+  require(sanitized.find("[REDACTED]") != std::string::npos,
+          "sanitized log inserts [REDACTED] marker");
+  const std::string long_msg(900, 'x');
+  const std::string truncated = ankink::sanitize_sync_log_message(long_msg);
+  require(truncated.size() <= 512 &&
+              truncated.find("... [truncated]") != std::string::npos,
+          "sanitized log truncates oversized messages");
+
+  std::ostringstream captured;
+  std::streambuf *original = std::cerr.rdbuf(captured.rdbuf());
+  struct RestoreCerr {
+    std::streambuf *buf;
+    ~RestoreCerr() { std::cerr.rdbuf(buf); }
+  } restore{original};
+
+  RunningServer server(options());
+  const auto login_res = request(
+      server.port(), "POST", "/api/auth/login",
+      "username=synthetic_alice&password=synthetic_pw_secret");
+  const auto sync_res = request(server.port(), "POST", "/api/sync");
+  const auto full_res =
+      request(server.port(), "POST", "/api/sync/full-download");
+  require(login_res.status == 200 && sync_res.status == 200 &&
+              full_res.status == 200,
+          "sync and login endpoints respond with 200 JSON errors");
+
+  const std::string logs = captured.str();
+  require(logs.find("AnkINK sync error (/api/auth/login, ") !=
+                  std::string::npos &&
+              logs.find("AnkINK sync error (/api/sync, ") !=
+                  std::string::npos &&
+              logs.find("AnkINK sync error (/api/sync/full-download, ") !=
+                  std::string::npos &&
+              logs.find("ms): This build does not include AnkiWeb sync") !=
+                  std::string::npos,
+          "sync and login errors are logged with endpoint and elapsed time");
+  require(logs.find("synthetic_alice") == std::string::npos &&
+              logs.find("synthetic_pw_secret") == std::string::npos,
+          "login credentials are never written to stderr logs");
+}
+
 } // namespace
 
 int main() {
@@ -337,6 +393,7 @@ int main() {
                 !ankink::update_version_is_newer("0.4-beta", "0.3.0"),
             "strict semantic update version comparison");
     update_status_is_non_blocking_and_dismissible();
+    sync_and_login_errors_are_logged_sanitized();
     std::cout << "http server tests passed\n";
     return 0;
   } catch (const std::exception &error) {

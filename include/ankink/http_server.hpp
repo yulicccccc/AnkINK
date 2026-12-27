@@ -15,6 +15,7 @@
 #include <thread>
 #include <vector>
 namespace ankink {
+std::string sanitize_sync_log_message(const std::string &raw);
 struct ServerOptions {
   std::string collection_path{"/var/local/ankink/collection.anki2"};
   std::string data_dir{"/var/local/ankink"};

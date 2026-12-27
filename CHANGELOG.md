@@ -2,6 +2,19 @@
 
 All notable changes to **ALC Ink** are documented in this file.
 
+## [Unreleased] — Phase 1 (Sync Observability & ARMEL CI — pending PW3 verification)
+
+### Added
+- **Sanitized sync error logging (`src/http_server.cpp`, `include/ankink/http_server.hpp`)**: `/api/auth/login`, `/api/sync`, and `/api/sync/full-download` now log UTC timestamps, endpoint, elapsed duration, and sanitized error messages to `ankinkd.log` (`std::cerr`), redacting credential patterns and capping message length at 512 chars. *(Implemented & host-tested; pending PW3 verification)*
+- **Sync stage error tags (`backend/rust/src/lib.rs`)**: Prefixed Rust backend errors with `[login]`, `[normal_sync]`, `[sync_endpoint]`, `[sync_media]`, `[full_download]`, and `[reopen_collection]`. *(Implemented; pending ARMEL build & PW3 verification)*
+- **Log retention (`scripts/run-kindle.sh`, `tools/kindle-migration/AnkINK_Diag/diag.sh`)**: Preserves previous non-empty `ankinkd.log` as `ankinkd.prev.log` before truncating on relaunch, and includes `ankinkd.prev.log` (last 200 lines) in `AnkINK Diagnostics`. *(Implemented & host-tested; pending PW3 verification)*
+- **GitHub Actions workflow (`.github/workflows/kindle-armel.yml`)**: Automated host tests (`ctest`, Node.js contract tests, POSIX shell/LF checks) and `KINDLE_ABI=armel` Docker cross-build with runtime validation and 14-day artifact upload (no automated releases). *(Added; pending CI run)*
+
+### Fixed
+- **CA bundle wiring for Rust `reqwest` (`scripts/run-kindle.sh`, `src/daemon_main.cpp`)**: Exported `SSL_CERT_FILE` from `--ca-bundle` (`etc/ca-certificates.crt`) so `rustls-tls-native-roots` uses the bundled CA certificates rather than relying solely on PW3's older firmware root store. *(Implemented & host-tested; pending PW3 verification)*
+
+---
+
 ## [Unreleased] — Phase 0 (Project Foundation)
 
 ### Added

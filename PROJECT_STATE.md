@@ -1,13 +1,13 @@
 # PROJECT_STATE — ALC Ink
 
-- **Last Updated**: 2026-12-15
-- **Current Phase**: Phase 0 — Project Foundation (**Completed locally; pending GitHub fork push**)
+- **Last Updated**: 2026-12-27
+- **Current Phase**: Phase 1 — Sync Observability & ARMEL CI (**Implemented & host-tested; pending CI run & PW3 verification**)
 - **Local Repository**: `~/dev/ALC-Ink` (independent personal dev directory outside cloud sync and USB)
 - **Upstream Baseline**: `nimamox/AnkINK` tag `v0.5.1` (`2d1f0f2f5d1df72bd30ab31316a9e238d32b466b`)
 - **Pinned Anki Backend**: `ankitects/anki` `26.08` (`666c2c64d4a1772c03948f5b667438da63ddaa76`)
 - **Remotes**:
   - `upstream`: `https://github.com/nimamox/AnkINK.git`
-  - `origin`: `https://github.com/yulicccccc/ALC-Ink.git` *(GitHub Fork not yet created via CLI because `gh` is not installed and tokens are never read/extracted)*
+  - `origin`: `https://github.com/yulicccccc/AnkINK.git` *(fork active)*
 
 ## Completed in Phase 0
 
@@ -21,21 +21,27 @@
 4. Verified all 4 Node.js contract tests + `node --check` pass (`0` failures) and captured host-verified PW3 simulator screenshots (`0` console errors).
 5. Completed Phase 1 technical investigation (`docs/TECHNICAL-INVESTIGATION.md`).
 
+## Completed in Phase 1 (Host-Tested; Pending PW3 Verification)
+
+1. **Sanitized Sync Error Logging** — `src/http_server.cpp` logs UTC timestamp, endpoint, elapsed ms, and redacted/truncated error messages for `/api/auth/login`, `/api/sync`, and `/api/sync/full-download`.
+2. **Rust Stage Tags** — `backend/rust/src/lib.rs` prefixes errors with `[login]`, `[normal_sync]`, `[sync_endpoint]`, `[sync_media]`, `[full_download]`, and `[reopen_collection]`.
+3. **Log Retention & `SSL_CERT_FILE` Injection** — `scripts/run-kindle.sh` preserves non-empty `ankinkd.log` to `ankinkd.prev.log`, exports `SSL_CERT_FILE="$ANKINK_CA_BUNDLE"`, and `src/daemon_main.cpp` sets `SSL_CERT_FILE` from `--ca-bundle` (`overwrite = 0`). `diag.sh` captures the last 200 lines of `ankinkd.prev.log`.
+4. **GitHub Actions ARMEL Build Pipeline** — `.github/workflows/kindle-armel.yml` runs host tests (`ctest`, Node contract tests, shell/LF checks) and Docker `KINDLE_ABI=armel` cross-build with `validate-kindle-runtime.sh` (uploads 14-day workflow artifact; never auto-publishes releases).
+
 ## Files That Must NOT Be Regressed
 
-- `scripts/run-kindle.sh` (storage/credential split)
+- `scripts/run-kindle.sh` (storage/credential split, log rotation, `SSL_CERT_FILE`)
 - `assets/app-settings.js` (ES5-only; `syncError`, sticky `warning`, `loadDecks(preserveWarning)`)
 - `LICENSE`, `SOURCE.md`, `THIRD_PARTY_NOTICES.md`, `LICENSES/`
 
 ## Known Open Issues & Risks
 
-1. **Online `Sync failed` on PW3**: Real backend error string not yet logged to `ankinkd.log`; top priority for Phase 1.
+1. **Online `Sync failed` on PW3**: Logging & `SSL_CERT_FILE` fix implemented; pending PW3 on-device reproduction/verification with `#warning` text and `diag.txt`.
 2. **Sticky `#warning` banner overlap**: Simulator screenshot confirmed `#warning` overlaps the `« Decks` / deck title row when not dismissed (upstream `app.css` positioning).
-3. **ARMEL build environment**: Current Windows host has no Docker/WSL/Rust/C++ toolchain; Phase 1 will add GitHub Actions Linux Docker build (`KINDLE_ABI=armel`) without requiring Windows admin privileges.
-4. **GitHub Fork push**: `gh` CLI is not installed; user needs to click Fork on `https://github.com/nimamox/AnkINK` (name `ALC-Ink`) and push `origin main`.
+3. **GitHub Actions ARMEL CI verification**: Workflow added in `.github/workflows/kindle-armel.yml`; pending first cloud run validation.
 
-## Next Phase (Phase 1) Top 3 Engineering Tasks
+## Next Phase (Phase 1) Top Engineering Tasks
 
-1. **Sync Error Observability & Root-Cause Fix** — log sanitized sync stage & error details in `ankinkd.log` and diagnose/fix PW3 `Sync failed`.
+1. **PW3 Sync Root-Cause Capture & Fix** — verify sync behavior with `SSL_CERT_FILE` and collect stage-tagged error logs if failure persists.
 2. **Optional / Decoupled Media Sync + Storage Preflight** — decouple `sync_media()` from `normal_sync()` in `backend/rust/src/lib.rs`, add `syncMedia` setting and `/mnt/us` free-space preflight.
-3. **GitHub Actions ARMEL Build Pipeline + Clean SQLite Shutdown** — automated `KINDLE_ABI=armel` Docker build with `validate-kindle-runtime.sh`, plus clean WAL checkpoint on `ankinkd` exit.
+3. **Clean SQLite Shutdown** — ensure clean WAL checkpoint on `ankinkd` exit / `SIGTERM` before USB mount.

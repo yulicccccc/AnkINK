@@ -6,6 +6,8 @@ ANKINK_APP_ID=org.ankink.app
 ANKINK_APPREG=/var/local/appreg.db
 ANKINK_PID_FILE=/var/tmp/ankinkd.pid
 ANKINK_LOG="$ANKINK_ROOT/ankinkd.log"
+ANKINK_PREV_LOG="$ANKINK_ROOT/ankinkd.prev.log"
+ANKINK_CA_BUNDLE="$ANKINK_ROOT/etc/ca-certificates.crt"
 ANKINK_DATA_DIR=/var/local/ankink
 ANKINK_COLLECTION_DIR="$ANKINK_ROOT/data"
 ANKINK_MESQUITE_CURRENT=/var/local/mesquite/ankink-current
@@ -64,6 +66,7 @@ if [ "${ANKINK_LAUNCHER_TEST:-0}" = 1 ]; then
     echo "PRELOAD="
   fi
   echo "ASSETS=$ANKINK_ROOT/share/ankink"
+  echo "CA_BUNDLE=$ANKINK_CA_BUNDLE"
   exit 0
 fi
 
@@ -111,13 +114,19 @@ sleep 1
 mkdir -p "$ANKINK_DATA_DIR"
 chmod 700 "$ANKINK_DATA_DIR"
 mkdir -p "$ANKINK_COLLECTION_DIR"
+if [ -s "$ANKINK_LOG" ]; then
+  cp -f "$ANKINK_LOG" "$ANKINK_PREV_LOG" 2>/dev/null || true
+fi
 : > "$ANKINK_LOG"
+if [ -r "$ANKINK_CA_BUNDLE" ]; then
+  export SSL_CERT_FILE="$ANKINK_CA_BUNDLE"
+fi
 setsid "$ANKINK_LOADER" --library-path "$ANKINK_LIBRARY_PATH" \
   "$ANKINK_DAEMON" \
   --collection "$ANKINK_COLLECTION_DIR/collection.anki2" \
   --assets "$ANKINK_ROOT/share/ankink" \
   --data-dir "$ANKINK_DATA_DIR" \
-  --ca-bundle "$ANKINK_ROOT/etc/ca-certificates.crt" \
+  --ca-bundle "$ANKINK_CA_BUNDLE" \
   --port 9257 >> "$ANKINK_LOG" 2>&1 </dev/null &
 ANKINK_DAEMON_PID=$!
 echo "$ANKINK_DAEMON_PID" > "$ANKINK_PID_FILE"

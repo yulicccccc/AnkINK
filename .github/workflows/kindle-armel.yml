@@ -1,0 +1,132 @@
+name: Kindle ARMEL Build & Host Checks
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      kindle_abi:
+        description: Target Kindle userspace ABI
+        required: false
+        default: armel
+        type: choice
+        options:
+          - armel
+          - universal
+          - armhf
+
+permissions:
+  contents: read
+
+jobs:
+  host-checks:
+    name: Host Tests & Contract Checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Set up Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build libcurl4-openssl-dev libssl-dev libsqlite3-dev
+
+      - name: Verify POSIX shell scripts and LF line endings
+        run: |
+          set -euo pipefail
+          for f in scripts/*.sh tools/kindle-migration/AnkINK_Diag/diag.sh tools/kindle-migration/AnkINK_Migrate/migrate.sh; do
+            sh -n "$f"
+            if grep -q $'\r' "$f"; then
+              echo "CRLF line ending detected in $f" >&2
+              exit 1
+            fi
+          done
+
+      - name: Smoke-test launcher ABI and CA bundle wiring
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          cp scripts/run-kindle.sh "$tmp/ankink.sh"
+          chmod +x "$tmp/ankink.sh"
+          mkdir -p "$tmp/armel/bin" "$tmp/armel/lib" "$tmp/etc"
+          touch "$tmp/armel/bin/ankinkd" "$tmp/armel/lib/ld-linux.so.3" "$tmp/armel/lib/libmesquite-whisper-touch.so" "$tmp/etc/ca-certificates.crt"
+          chmod +x "$tmp/armel/bin/ankinkd" "$tmp/armel/lib/ld-linux.so.3"
+          plan=$(ANKINK_LAUNCHER_TEST=1 ANKINK_LAUNCHER_TEST_ABI=armel "$tmp/ankink.sh")
+          printf '%s\n' "$plan" | grep -Fx "ABI=armel" >/dev/null
+          printf '%s\n' "$plan" | grep -Fx "CA_BUNDLE=$tmp/etc/ca-certificates.crt" >/dev/null
+
+      - name: Run frontend syntax and sync error contract tests
+        run: |
+          node --check assets/app-settings.js
+          node tests/sync_error_handling_test.js assets/app-settings.js
+
+      - name: Build host tests and run CTest
+        run: |
+          cmake -S . -B build-host -G Ninja -DANKINK_BUILD_TESTS=ON -DANKINK_USE_RSLIB=OFF
+          cmake --build build-host
+          ctest --test-dir build-host --output-on-failure
+
+  kindle-armel-build:
+    name: Kindle Docker Cross-Build (${{ inputs.kindle_abi || 'armel' }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    needs: host-checks
+    steps:
+      - name: Free unused runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Compute builder image fingerprint
+        id: fp
+        run: |
+          fp=$( {
+            cksum < Dockerfile.kindle
+            cksum < docker/create-sdk.sh
+            cksum < docker/build-native-deps.sh
+            cksum < scripts/kindle-abi.sh
+          } | cksum | awk '{print $1}')
+          echo "fingerprint=$fp" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and cache Kindle builder image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.kindle
+          load: true
+          tags: |
+            kindle-dev-builder:local
+            kindle-dev-builder:cache-${{ steps.fp.outputs.fingerprint }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build and validate Kindle runtime bundle
+        env:
+          KINDLE_ABI: ${{ inputs.kindle_abi || 'armel' }}
+        run: bash build_on_docker.sh
+
+      - name: Upload Kindle dist artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: alc-ink-kindle-${{ inputs.kindle_abi || 'armel' }}-dist
+          path: dist/
+          retention-days: 14

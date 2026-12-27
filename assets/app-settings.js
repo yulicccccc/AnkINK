@@ -47,6 +47,7 @@
   var rotationMode = "auto";
   var fullRefreshMode = "manual";
   var reviewsSinceFullRefresh = 0;
+  var syncMedia = false;
   var collapsedDecks = {};
   function byId(id) { return document.getElementById(id); }
   function hide(element) { if (element.className.indexOf("hidden") < 0) element.className += " hidden"; }
@@ -1156,6 +1157,7 @@
       fullRefreshMode = "manual";
     reviewsSinceFullRefresh = Math.max(0,
       parseInt(settings.reviewsSinceFullRefresh || "0", 10) || 0);
+    syncMedia = settings.syncMedia === true || settings.syncMedia === "1";
     try { parsed = JSON.parse(settings.collapsedDecks || "{}"); }
     catch (ignored) { parsed = {}; }
     collapsedDecks = parsed && typeof parsed === "object" ? parsed : {};
@@ -1739,10 +1741,23 @@
   byId("settings").onclick = function () {
     selectedRadio("page-buttons", pageButtonMode);
     selectedRadio("full-refresh", fullRefreshMode);
+    if (byId("sync-media-toggle")) byId("sync-media-toggle").checked = syncMedia;
     byId("card-font").value = cardFont;
     hideSettingsTooltip(); hideCardActionsMenu();
     show(byId("settings-dialog"));
   };
+  if (byId("sync-media-toggle")) {
+    byId("sync-media-toggle").onchange = function () {
+      syncMedia = !!this.checked;
+      saveSetting("syncMedia", syncMedia ? "1" : "0");
+    };
+  }
+  if (byId("settings-sync-media")) {
+    byId("settings-sync-media").onclick = function () {
+      hideSettingsTooltip(); hide(byId("settings-dialog"));
+      syncMediaNow();
+    };
+  }
   byId("settings-close").onclick = function () {
     hideSettingsTooltip(); hide(byId("settings-dialog"));
   };
@@ -1858,6 +1873,41 @@
       syncError = "";
       storePendingFromResult(result, 0);
       if (done) done(true); else loadDecks();
+    }, 0);
+  }
+  function syncMediaNow(done) {
+    if (state.syncInFlight) { if (done) done(false); return; }
+    if (state.deck || state.cardLoading || state.answerInFlight || state.undoInFlight || state.cardActionInFlight) {
+      warning("Return to Decks before synchronizing.");
+      if (done) done(false);
+      return;
+    }
+    state.syncInFlight = true;
+    setBusy("sync-media", true);
+    state.operationEpoch += 1;
+    syncError = "";
+    warning(""); byId("status").innerHTML = "Synchronizing media with AnkiWeb...";
+    request("POST", "/api/sync/media", "", function (error, result) {
+      state.syncInFlight = false;
+      setBusy("sync-media", false);
+      if (error || !result || result.type === "error") {
+        var message = error || (result && result.message) || "Media sync failed.";
+        syncError = message;
+        if (message.indexOf("Sign in") >= 0) {
+          syncError = "";
+          byId("status").innerHTML = "Sign in to AnkiWeb";
+          showLogin();
+        } else {
+          warning(message, true);
+          updateSyncStatus();
+          if (done) done(false);
+        }
+        return;
+      }
+      syncError = "";
+      updateSyncStatus();
+      warning("Media synchronized.");
+      if (done) done(true);
     }, 0);
   }
   byId("full-download").onclick = function () { downloadFromAnkiWeb(); };

@@ -16,6 +16,11 @@
 #include <vector>
 namespace ankink {
 std::string sanitize_sync_log_message(const std::string &raw);
+bool check_storage_preflight(const std::string &collection_path,
+                             const std::string &data_dir,
+                             std::uint64_t min_collection_free_bytes,
+                             std::uint64_t min_data_free_bytes,
+                             std::string &error);
 struct ServerOptions {
   std::string collection_path{"/var/local/ankink/collection.anki2"};
   std::string data_dir{"/var/local/ankink"};
@@ -30,6 +35,8 @@ struct ServerOptions {
   std::size_t worker_count{4};
   // A zero-cost production default and a deterministic integration-test seam.
   std::chrono::milliseconds collection_operation_delay{};
+  std::uint64_t min_collection_free_bytes{200ULL * 1024 * 1024};
+  std::uint64_t min_data_free_bytes{15ULL * 1024 * 1024};
   UpdatePostFunction update_poster;
   DeviceTelemetryFunction device_telemetry;
 };

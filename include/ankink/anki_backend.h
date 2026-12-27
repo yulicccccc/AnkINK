@@ -27,7 +27,12 @@ char *ankink_anki_set_host_key(AnkinkAnkiBackend *backend,
 char *ankink_anki_host_key(AnkinkAnkiBackend *backend);
 char *ankink_anki_logout(AnkinkAnkiBackend *backend);
 char *ankink_anki_sync(AnkinkAnkiBackend *backend);
+char *ankink_anki_sync_with_options(AnkinkAnkiBackend *backend,
+                                    int32_t include_media);
+char *ankink_anki_sync_media(AnkinkAnkiBackend *backend);
 char *ankink_anki_full_download(AnkinkAnkiBackend *backend);
+char *ankink_anki_full_download_with_options(AnkinkAnkiBackend *backend,
+                                             int32_t include_media);
 void ankink_anki_string_free(char *value);
 
 #ifdef __cplusplus

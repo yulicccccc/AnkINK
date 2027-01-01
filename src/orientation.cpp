@@ -42,6 +42,13 @@ bool run_orientation_command(const std::vector<std::string> &arguments,
 
 } // namespace
 
+bool kindle_orientation_control_supported() noexcept {
+  // Explicit allowlist policy: Kindle Paperwhite 3 (no accelerometer) and all
+  // unverified Kindle models must remain system-managed to prevent corrupting
+  // com.lab126.winmgr orientationLock / ScreenRotationServiceImpl state.
+  return false;
+}
+
 bool apply_kindle_rotation(const std::string &mode,
                            const OrientationCommandRunner &runner,
                            std::string &error) {
@@ -56,6 +63,24 @@ bool apply_kindle_rotation(const std::string &mode,
 
 bool apply_kindle_rotation(const std::string &mode, std::string &error) {
   return apply_kindle_rotation(mode, run_orientation_command, error);
+}
+
+bool apply_kindle_rotation_if_supported(const std::string &mode,
+                                        bool supported,
+                                        const OrientationCommandRunner &runner,
+                                        std::string &error) {
+  if (!supported) {
+    error = "Orientation control is system-managed on this Kindle model";
+    return false;
+  }
+  return apply_kindle_rotation(mode, runner, error);
+}
+
+bool apply_kindle_rotation_if_supported(const std::string &mode,
+                                        bool supported,
+                                        std::string &error) {
+  return apply_kindle_rotation_if_supported(mode, supported,
+                                            run_orientation_command, error);
 }
 
 } // namespace ankink

@@ -56,6 +56,8 @@ private:
   std::string collection_error_;
   std::mutex collection_mutex_;
   UpdateChecker update_checker_;
+  bool orientation_control_supported_{false};
+  bool orientation_mutated_{false};
 
   std::atomic<bool> stopping_{false};
   std::atomic<std::uint16_t> bound_port_{0};

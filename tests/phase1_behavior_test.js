@@ -119,6 +119,7 @@ function createHarness(apiHandler) {
   };
 
   let closed = false;
+  const orientationCalls = [];
   const windowObj = {
     document,
     XMLHttpRequest: MockXHR,
@@ -127,6 +128,11 @@ function createHarness(apiHandler) {
     scrollTo() {},
     addEventListener() {},
     close() { closed = true; },
+    kindle: {
+      device: {
+        setOrientation(val) { orientationCalls.push(val); }
+      }
+    },
     innerWidth: 1072,
     innerHeight: 1448,
     location: { protocol: 'http:', origin: 'http://127.0.0.1:9257', pathname: '/' }
@@ -162,6 +168,7 @@ function createHarness(apiHandler) {
     getEl,
     radioGroups,
     requests,
+    orientationCalls,
     isClosed: () => closed
   };
 }
@@ -360,4 +367,31 @@ assert.doesNotMatch(cssSource, /\.warning\s*\{[^}]*position:\s*fixed;/, '.warnin
   assert.equal(h.requests.filter((r) => r.path === '/api/sync/full-download').length, 1);
 }
 
-console.log('Phase 1 behavioral regression tests passed (11/11 scenarios)');
+// --- Test 12: PW3 orientation guard issues ZERO setOrientation calls (auto, old locked, unknown, button click) ---
+{
+  for (const settingsResp of [
+    { type: 'settings', pendingReviews: 0, rotationMode: 'auto', rotationSupported: false },
+    { type: 'settings', pendingReviews: 0, rotationMode: 'locked', rotationSupported: false },
+    { type: 'settings', pendingReviews: 0, rotationMode: 'locked' }
+  ]) {
+    const h = createHarness((method, path) => {
+      if (path === '/api/settings') return { body: settingsResp };
+      if (path === '/api/status') return { body: { type: 'status', version: '0.5.1', collectionOpen: true, authenticated: false, pendingReviews: 0 } };
+      if (path === '/api/decks') return { body: { type: 'decks', decks: [] } };
+      if (path === '/api/review-activity') return { body: { type: 'review-activity', days: [], todayCount: 0, streak: 0, total: 0 } };
+      return { body: { type: 'ok' } };
+    });
+    assert.equal(h.orientationCalls.length, 0, 'Startup/settings load must issue ZERO setOrientation calls when unsupported');
+    assert.equal(h.getEl('rotation').disabled, true, 'Rotation button must be disabled when unsupported');
+    assert.notEqual(h.getEl('rotation').className.indexOf('hidden'), -1, 'Rotation button must be hidden when unsupported');
+    h.getEl('rotation').onclick();
+    assert.equal(h.orientationCalls.length, 0, 'Clicking rotation button must issue ZERO setOrientation calls when unsupported');
+    assert.equal(
+      h.requests.filter((r) => r.method === 'POST' && r.path === '/api/settings' && r.body.includes('rotationMode')).length,
+      0,
+      'Unsupported rotation click must not POST rotationMode'
+    );
+  }
+}
+
+console.log('Phase 1 behavioral regression tests passed (12/12 scenarios)');

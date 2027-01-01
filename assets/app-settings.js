@@ -57,6 +57,7 @@
   var nightRequestInFlight = false;
   var pageButtonMode = "normal";
   var rotationMode = "auto";
+  var rotationSupported = false;
   var fullRefreshMode = "manual";
   var reviewsSinceFullRefresh = 0;
   var collapsedDecks = {};
@@ -86,6 +87,13 @@
   function updateRotationButton() {
     var button = byId("rotation"), action;
     if (!button) return;
+    if (typeof rotationSupported === "boolean" && !rotationSupported) {
+      button.disabled = true;
+      if (typeof hide === "function") hide(button);
+      return;
+    }
+    button.disabled = false;
+    if (typeof show === "function") show(button);
     action = rotationMode === "auto" ? "Rotation locked" : "Auto rotation";
     button.innerHTML = rotationMode === "auto" ? "⌽" : "⟳";
     button.title = action;
@@ -94,6 +102,7 @@
   }
   function applyRotationMode() {
     var device;
+    if (typeof rotationSupported === "boolean" && !rotationSupported) return false;
     if (!window.kindle || !window.kindle.device) return false;
     device = window.kindle.device;
     if (typeof device.setOrientation !== "function") return false;
@@ -106,6 +115,10 @@
   }
   function chooseRotationMode(mode, persist) {
     var previous = rotationMode;
+    if (typeof rotationSupported === "boolean" && !rotationSupported) {
+      updateRotationButton();
+      return;
+    }
     rotationMode = mode === "locked" ? "locked" : "auto";
     updateRotationButton();
     applyRotationMode();
@@ -1191,6 +1204,7 @@
     try { parsed = JSON.parse(settings.collapsedDecks || "{}"); }
     catch (ignored) { parsed = {}; }
     collapsedDecks = parsed && typeof parsed === "object" ? parsed : {};
+    rotationSupported = settings.rotationSupported === true;
     chooseRotationMode(rotationMode, false);
     applyReadingLayout(false);
     applyFontScale(false); applyCardFont(false); updateNightButton();

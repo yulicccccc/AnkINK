@@ -303,25 +303,38 @@ HttpServer::HttpServer(ServerOptions options)
                        ANKINK_BUILD_TYPE, options_.simulator,
                        options_.update_poster, options_.device_telemetry}) {
   collection_.open(options_.collection_path, collection_error_);
-  if (!options_.simulator) {
+  orientation_control_supported_ =
+      !options_.simulator && kindle_orientation_control_supported();
+  if (orientation_control_supported_) {
     std::string rotation_error;
     const std::string mode = app_state_.setting("rotationMode");
-    if (!apply_kindle_rotation(mode, rotation_error))
+    if (apply_kindle_rotation_if_supported(mode, orientation_control_supported_,
+                                           rotation_error)) {
+      orientation_mutated_ = true;
+    } else {
       std::cerr << "Rotation restore: " << rotation_error << '\n';
+    }
   }
 }
 
 HttpServer::~HttpServer() {
   stop();
-  if (!options_.simulator) {
+  if (orientation_control_supported_ && orientation_mutated_) {
     std::string ignored;
-    apply_kindle_rotation("auto", ignored);
+    apply_kindle_rotation_if_supported("auto", orientation_control_supported_,
+                                       ignored);
   }
 }
 
 std::string HttpServer::effective_settings_json() {
   std::lock_guard<std::mutex> guard(display_settings_mutex_);
-  return display_.settings_json(app_state_.settings_json());
+  std::string json = display_.settings_json(app_state_.settings_json());
+  if (!json.empty() && json.back() == '}') {
+    json.pop_back();
+    json += std::string(R"(,"rotationSupported":)") +
+            (orientation_control_supported_ ? "true" : "false") + "}";
+  }
+  return json;
 }
 std::string HttpServer::set_night_mode(const std::string &value, bool &ok) {
   std::lock_guard<std::mutex> guard(display_settings_mutex_);
@@ -450,14 +463,22 @@ void HttpServer::handle_client(int client) noexcept {
       const std::string value = form_value(request.body, "value");
       const std::string previous_rotation = app_state_.setting("rotationMode");
       std::string error;
+      if (key == "rotationMode" && !options_.simulator &&
+          !orientation_control_supported_) {
+        throw std::runtime_error(
+            "Orientation control is system-managed on this Kindle model");
+      }
       if (!app_state_.set_setting(key, value, error))
         throw std::runtime_error(error);
-      if (key == "rotationMode" && !options_.simulator &&
-          !apply_kindle_rotation(value, error)) {
-        std::string rollback_error;
-        app_state_.set_setting("rotationMode", previous_rotation,
-                               rollback_error);
-        throw std::runtime_error(error);
+      if (key == "rotationMode" && orientation_control_supported_) {
+        if (!apply_kindle_rotation_if_supported(
+                value, orientation_control_supported_, error)) {
+          std::string rollback_error;
+          app_state_.set_setting("rotationMode", previous_rotation,
+                                 rollback_error);
+          throw std::runtime_error(error);
+        }
+        orientation_mutated_ = true;
       }
       respond(client, 200, "OK", "application/json; charset=utf-8",
               effective_settings_json());

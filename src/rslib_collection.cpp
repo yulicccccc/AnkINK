@@ -353,13 +353,20 @@ std::string Collection::login_json(const std::string &username,
 }
 
 std::string Collection::logout_json() {
-  ::unlink(auth_record_path().c_str());
-  ::unlink(legacy_host_key_path().c_str());
-  ::unlink(legacy_host_endpoint_path().c_str());
-  fsync_directory(data_directory());
+  auto unlink_ok = [](const std::string &path) {
+    return ::unlink(path.c_str()) == 0 || errno == ENOENT;
+  };
+  const bool removed_auth = unlink_ok(auth_record_path());
+  const bool removed_legacy_key = unlink_ok(legacy_host_key_path());
+  const bool removed_legacy_ep = unlink_ok(legacy_host_endpoint_path());
+  const bool synced_dir = fsync_directory(data_directory());
   impl_->sync_server_type_ = "none";
   impl_->sync_endpoint_.clear();
-  return take_json(ankink_anki_logout(impl_->backend_));
+  const std::string backend_resp = take_json(ankink_anki_logout(impl_->backend_));
+  if (!removed_auth || !removed_legacy_key || !removed_legacy_ep || !synced_dir) {
+    return R"({"type":"error","message":"Signed out in memory, but failed to durably remove saved sync credentials"})";
+  }
+  return backend_resp;
 }
 
 std::string Collection::sync_json() {

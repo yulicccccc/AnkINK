@@ -5,37 +5,37 @@
       "priority": 1,
       "items": [
         {
-          "name": "Run Storage & Log Diagnostics",
+          "name": "00 Capture Full 15:52-15:56 Forensic Logs",
           "priority": 1,
+          "action": "/mnt/us/extensions/AnkINK_Diag/forensic_capture.sh",
+          "exitmenu": false,
+          "status": true
+        },
+        {
+          "name": "Run Storage & Log Diagnostics",
+          "priority": 2,
           "action": "/mnt/us/extensions/AnkINK_Diag/diag.sh",
           "exitmenu": false,
           "status": true
         },
         {
           "name": "Issue #1: 00 Native Baseline",
-          "priority": 2,
+          "priority": 3,
           "action": "/mnt/us/extensions/AnkINK_Diag/diag_issue1.sh 00-native-baseline",
           "exitmenu": false,
           "status": true
         },
         {
           "name": "Issue #1: 03 After ALC Close",
-          "priority": 3,
+          "priority": 4,
           "action": "/mnt/us/extensions/AnkINK_Diag/diag_issue1.sh 03-immediately-after-close",
           "exitmenu": false,
           "status": true
         },
         {
           "name": "Issue #1: 04 After Native Book",
-          "priority": 4,
-          "action": "/mnt/us/extensions/AnkINK_Diag/diag_issue1.sh 04-after-native-book-open",
-          "exitmenu": false,
-          "status": true
-        },
-        {
-          "name": "Issue #1: 05 After Recovery",
           "priority": 5,
-          "action": "/mnt/us/extensions/AnkINK_Diag/diag_issue1.sh 05-after-recovery",
+          "action": "/mnt/us/extensions/AnkINK_Diag/diag_issue1.sh 04-after-native-book-open",
           "exitmenu": false,
           "status": true
         }

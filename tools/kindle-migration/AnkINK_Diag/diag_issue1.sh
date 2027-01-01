@@ -83,9 +83,11 @@ sanitize_stream() {
   fi
   echo ""
 
-  echo "=== 6. Recent Native Reader / AppMgr / Mesquite Logs (last 80 sanitized lines) ==="
+  echo "=== 6. Recent Native Reader / AppMgr / WinMgr / CVM Logs (last 250 noise-filtered lines) ==="
   if [ -r /var/log/messages ]; then
-    grep -iE 'KPPMainApp|booklet|reader|mesquite|ankink|appmgrd|error|fail|oom' /var/log/messages 2>/dev/null | tail -n 80 || true
+    grep -v -E 'ModuleManager:(33|188) CRITICAL:|NativeThreadFreezeDetection:' /var/log/messages 2>/dev/null | \
+      grep -iE 'KPPMainApp|booklet|reader|mesquite|ankink|appmgrd|winmgr|cvm|pillow|lipc|error|fail|exception|oom' 2>/dev/null | \
+      tail -n 250 || true
   fi
   echo ""
   echo "=== End of Issue #1 Diagnostic ($STAGE) ==="

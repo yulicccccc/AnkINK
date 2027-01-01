@@ -632,9 +632,9 @@ void HttpServer::handle_client(int client) noexcept {
       const auto started = std::chrono::steady_clock::now();
       const bool confirmed = form_value(request.body, "confirm") == "1";
       const std::string body = collection_call([this, op_id, started, confirmed] {
-        if (app_state_.pending_reviews() > 0 && !confirmed) {
+        if (!confirmed) {
           return with_app_state(
-              R"({"type":"error","stage":"preflight","category":"confirmation","message":"Full download requires explicit confirmation when unsynced local reviews exist."})",
+              R"({"type":"error","stage":"preflight","category":"confirmation","message":"Full download requires explicit confirmation (confirm=1) before replacing the local collection."})",
               app_state_.pending_reviews(), true);
         }
         std::string preflight_error;
